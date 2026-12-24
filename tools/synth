@@ -10,11 +10,13 @@ printf 'set_driving_cell sg13cmos5l_buf_2\nset_load 15.0\n' > runs/sta/abc.const
 grep -E 'Chip area|cells|dfrbp' runs/area_$T.txt; grep -iE 'latch inferred|conflicting|multiple driv' runs/synth_$T.log | head -5
 [ -z "$STA" ] && exit 0
 cp $L runs/sta/slow.lib
+cp $P/../../sg13cmos5l_sram/lib/RM_IHPSG13_1P_1024x32_c2_bm_bist_slow*.lib runs/sta/sram.lib
 cat > runs/sta/t.tcl <<T
 read_liberty /w/slow.lib
+read_liberty /w/sram.lib
 read_verilog /w/$T.nl.v
 link_design $T
-create_clock -period ${NS:-20.833} [get_ports clk]
+create_clock -period ${NS:-16.667} [get_ports clk]
 set_input_delay 0 -clock clk [all_inputs -no_clocks]
 report_worst_slack -max
 report_checks -path_delay max -from [all_registers -clock_pins] -format full -digits 2 -group_path_count ${N:-1} -unique_paths_to_endpoint

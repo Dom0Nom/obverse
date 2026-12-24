@@ -56,11 +56,12 @@ class World:
 
     def __init__(self, roles):
         self.roles, self.known, self.next, self.memo, self.trace = roles, {}, 2, {}, ()
-        self.epoch = 0
+        self.epoch, self.ended = 0, False
 
     def copy(self):
         w = World([r.copy() for r in self.roles])
         w.known, w.next, w.memo, w.trace, w.epoch = dict(self.known), self.next, dict(self.memo), self.trace, self.epoch
+        w.ended = self.ended
         return w
 
     def fresh(self, n=16):
@@ -132,7 +133,7 @@ class World:
             r.r = [tuple(map(g, t)) for t in r.r]
             r.f, r.z = g(r.f), tuple(map(g, r.z))
         self.next, self.memo, self.known = len(m), {}, {}
-        return tuple(r.key() for r in self.roles)
+        return (self.ended,) + tuple(r.key() for r in self.roles)
 
 
 def liveness(words):
@@ -173,8 +174,11 @@ def liveness(words):
                 name = ALU[w >> 22 & 31]
                 rd, rs = 1 << (w >> 19 & 7), 1 << (w >> 16 & 7)
                 new, use, kill = nxt, 0, 0
-                if name in ('mov', 'li', 'pull', 'ld'):
-                    kill, use = rd, rs if name == 'mov' else 0
+                if name in ('mov', 'li', 'pull', 'ld', 'not'):
+                    kill, use = rd, rs if name in ('mov', 'not') else 0
+                elif name == 'swp':
+                    kill = 0
+                    new |= (rs if nxt & rd else 0) | (rd if nxt & rs else 0)
                 elif name in ('add', 'sub', 'and', 'or', 'xor', 'shl', 'shr', 'addi', 'andi', 'xori'):
                     kill, use = rd | Z, rd | (0 if name.endswith('i') else rs)
                 elif name in ('cmp', 'cmpi'):
@@ -278,8 +282,8 @@ class Checker:
                 r.pc = tgt if r.n else nxt
                 return [w]
             neg = c in ('nf', 'nm', 'nz')
-            cond = {'f': r.f, 'z': ('z', r.z), 'm': ('m', w.epoch), 'x': ('x', w.epoch, i),
-                    'run': ('run', w.epoch, word >> 16 & 15)}[c[1:] if neg else c]
+            cond = {'f': r.f, 'z': ('z', r.z), 'm': ('m', w.epoch), 'x': ('x', w.epoch),
+                    'run': 1 if w.ended else ('run', w.epoch, word >> 16 & 15)}[c[1:] if neg else c]
             out = []
             for o, v in self.split(w, i, cond):
                 o.roles[i].pc = tgt if v != neg else nxt
@@ -291,8 +295,12 @@ class Checker:
         if name in ('li', 'addi', 'andi', 'xori', 'cmpi'):
             b, name = const(imm), {'li': 'mov', 'addi': 'add', 'andi': 'and', 'xori': 'xor', 'cmpi': 'cmp'}[name]
         res = None
-        if name == 'mov':
+        if name in ('mov', 'swp'):
             res = b
+            if name == 'swp':
+                r.r[rs] = a
+        elif name == 'not':
+            res = tuple(self.bit(w, 'xor', x, 1) for x in b)
         elif name in ('and', 'or', 'xor'):
             res = tuple(self.bit(w, name, x, y) for x, y in zip(a, b))
         elif name in ('add', 'sub', 'cmp', 'shl', 'shr'):
@@ -313,7 +321,7 @@ class Checker:
                     raise Unsupported(f'line {self.p.lines[r.pc]}: cfg, role and n must be constants')
                 setattr(r, {4: 'cfg', 6: 'role', 7: 'n'}[sp], k)
         if res is not None:
-            if name not in ('mov', 'pull', 'ld'):
+            if name not in ('mov', 'pull', 'ld', 'swp', 'not'):
                 r.z = res
             if name != 'cmp':
                 r.r[rd] = res
@@ -367,10 +375,24 @@ class Checker:
             self.visited.add((r.pc, r.role))
         word = next(iter(words.values()))
         w.trace = w.trace[-11:] + (tuple(self.p.lines[r.pc] for r in w.roles),)
-        w.epoch += 1
+        w.epoch, w.ended = w.epoch + 1, False
         if word >> 30 == 3:
             return self.wire_pick(w, word)
+        if live[0].cfg & I.PAIR and any(word >> 4 * k & 7 in (I.VD, I.VND) for k in range(4)):
+            return self.wire_pair(w, word)
         return self.wire_beat(w, word)
+
+    def wire_pair(self, w, word):
+        """A bit, or the end if the sender has set f. The wires tell everyone which."""
+        act = next(word >> 4 * k & 15 for k in range(4) if word >> 4 * k & 7 in (I.VD, I.VND))
+        own = [r for r in w.roles if r.role == act >> 3]
+        out = []
+        for o, end in self.split(w, 0, own[0].f if own else ('end', w.epoch)):
+            out += self.wire_beat(o, word, end)
+            for r in o.roles:
+                r.f = int(end)
+            o.ended = end
+        return out
 
     def wire_pick(self, w, word):
         own = [r for r in w.roles if r.role == word >> 29 & 1]
@@ -382,7 +404,7 @@ class Checker:
             out.append(o)
         return out
 
-    def wire_beat(self, w, word):
+    def wire_beat(self, w, word, end=False):
         acts = [word >> 4 * k & 15 for k in range(4)]
         sent, contest = {}, None
         for k, a in reversed(list(enumerate(acts))):
@@ -401,7 +423,7 @@ class Checker:
                 if o.cfg & I.ARB:
                     contest = o.name
         for r in w.roles:
-            if 'd' in sent:
+            if 'd' in sent and not end:
                 d, b = r.r[I.D], sent['d']
                 r.r[I.D] = self.shift(d, b, r.cfg)
                 if word >> 25 & 1:

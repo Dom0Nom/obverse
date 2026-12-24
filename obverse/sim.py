@@ -14,7 +14,7 @@ from . import isa as I
 LAT = 5         # decision -> output flop -> pad flop -> 2 sync flops -> pin select flop
 ALU_NAMES, COND_NAMES = list(I.ALU), list(I.COND)
 STATE = ('pc lr on cfg pins role n f m x z late cur nxt cnt mcnt sampled armed acnt waiting early '
-         'lvl run last out oe hold sin sprev snap mem2').split()
+         'lvl run last out oe flip hold sin sprev snap mem2').split()
 
 
 class Engine:
@@ -34,7 +34,7 @@ class Engine:
         self.cnt = self.mcnt = self.acnt = 0
         self.sampled, self.armed, self.waiting, self.early = True, False, False, False
         self.lvl, self.run, self.last = 1, 0, 0
-        self.out = self.oe = self.hold = self.snap = 0
+        self.out = self.oe = self.flip = self.hold = self.snap = 0
         self.mem2 = False           # second slot of a memory instruction
         self.post, self.starting = [], None
 
@@ -45,6 +45,8 @@ class Engine:
     def value(self, act):
         v, top = act & 7, self.cfg & 15 if self.cfg & I.MSB else 0
         if v in (I.VD, I.VND):
+            if self.cfg & I.PAIR and self.f:
+                return 0                    # the end: both wires low
             b = self.r[I.D] >> top & 1
             if self.cfg & I.NRZI:
                 b ^= self.lvl ^ 1
@@ -65,9 +67,13 @@ class Engine:
             act = w >> 4 * k & 15
             if act == I.KEEP:
                 continue
+            self.flip &= ~(1 << k)
             if self.mine(act):
                 self.out = self.out & ~(1 << k) | self.value(act) << k
                 self.oe |= 1 << k
+                if act & 7 in (I.VD, I.VND) and self.cfg & I.HALVES:
+                    self.out ^= 1 << k
+                    self.flip |= 1 << k
             else:
                 self.oe &= ~(1 << k)
 
@@ -76,6 +82,8 @@ class Engine:
         w, cfg = self.cur, self.cfg
         self.sampled = True
         got_d = got_e = got_f = counted = lost = False      # the lowest signal wins
+        pair = {(s >> k ^ w >> 4 * k) & 1 for k in range(4) if w >> 4 * k & 7 in (I.VD, I.VND)}
+        end, last = cfg & I.PAIR and len(pair) == 2, self.last
         for k in range(4):
             act = w >> 4 * k & 15
             v, b = act & 7, s >> k & 1
@@ -93,7 +101,7 @@ class Engine:
                 if not got_e:
                     self.shift(I.E, b)
                 got_e = True
-            elif not got_d:
+            elif not got_d and not end:
                 got_d = True
                 b ^= v == I.VND
                 raw, b = b, (1 ^ b ^ self.lvl if cfg & I.NRZI else b)
@@ -112,6 +120,10 @@ class Engine:
                 else:
                     self.run = min(self.run + 1, 15) if b else 0
                 self.last = b
+        if end:
+            self.lvl, self.run, self.last = 1, 15, last
+        if pair and cfg & I.PAIR:
+            self.f = int(end)
         if lost and cfg & I.ARB:
             self.role, self.oe, self.m = I.B, 0, 1      # beaten: carry on as a listener
 
@@ -133,6 +145,8 @@ class Engine:
         unsampled = cur is not None and not self.sampled
         edge = cfg & I.RESYNC and self.role != I.A and mid and (sin ^ sprev) & 1
         mz, settling = self.mcnt == 0, self.acnt > 0
+        if self.flip and self.mcnt == LAT:      # the second half of the beat begins
+            self.out, self.flip = self.out ^ self.flip, 0
         if self.cnt:
             self.cnt -= 1
         if self.mcnt:
@@ -201,8 +215,17 @@ class Engine:
     def carries(self):
         return self.cur is not None and any((self.cur >> 4 * k & 7) >= I.VD for k in range(4))
 
+    def pending(self, what):
+        """An outstanding beat may still change (or need) this value."""
+        for w in ([self.nxt] if self.nxt is not None else []) + ([self.cur] if self.cur is not None and not self.sampled else []):
+            v = {w >> 4 * k & 7 for k in range(4)}
+            d = I.VD in v or I.VND in v
+            if {'d': d, 'e': I.VE in v, 'f': I.VF in v or d and self.cfg & I.PAIR, 'c': d and w >> 25 & 1}[what]:
+                return True
+        return False
+
     def quiet(self):
-        """No outstanding beat can still change d, e, f, c or the run count."""
+        """No outstanding beat can still change the role or the run count."""
         return self.nxt is None and (self.sampled or not self.carries())
 
     def step(self):
@@ -223,17 +246,21 @@ class Engine:
             if self.nxt is not None:
                 return
             if self.role == w >> 29 & 1:
+                if self.pending('f'):
+                    return
                 take = self.f
             else:
                 take, b = self._pick(w >> 27 & 3, w >> 25 & 3), self._pick(w >> 23 & 3, w >> 21 & 3)
                 if not take and not b:
                     return
             nxt = w & 0x3ff if take else nxt
+        elif w >> 27 & 7 != 7 and self.cfg & I.ARB and not self.quiet():
+            return                          # who we are is still being decided
         elif not w >> 27 + self.role & 1:
             pass                            # another role's work
         elif op == 1:
             name, tgt = COND_NAMES[w >> 23 & 15], w & 0x3ff
-            if name in ('f', 'nf', 'x', 'run') and not self.quiet():
+            if name in ('x', 'run') and not self.quiet() or name in ('f', 'nf') and self.pending('f'):
                 return
             if name in ('m', 'nm') and not (self.nxt is None and self.sampled):
                 return
@@ -261,19 +288,30 @@ class Engine:
         """Returns True while the instruction has to be retried."""
         name = ALU_NAMES[w >> 22 & 31]
         rd, rs, imm, post = w >> 19 & 7, w >> 16 & 7, w & 0xffff, self.post
+        used = {rd}
+        if name not in ('li', 'addi', 'andi', 'xori', 'cmpi', 'pull', 'push'):
+            used.add(rs)
         if name in ('set', 'seti'):
             sp = imm & 15 if name == 'set' else rd | (rs & 1) << 3
-            busy = sp != 7 or name == 'set' and rs >= 4
-        else:
-            busy = name in ('sync', 'halt', 'has') or rd >= 4 or \
-                rs >= 4 and name not in ('li', 'addi', 'andi', 'xori', 'cmpi', 'pull', 'push', 'nop')
-        if busy and not self.quiet():
+            used = {rs} if name == 'set' else set()
+            if sp < 7 and not self.quiet() or sp == 8 and self.pending('f'):
+                return True
+        elif name in ('sync', 'halt', 'nop', 'has'):
+            used = set()
+            if name in ('sync', 'halt') and not self.quiet() or name == 'has' and self.pending('f'):
+                return True
+        if any(self.pending(k) for k, regs in (('d', {I.D}), ('e', {I.E}), ('c', {I.C, I.P})) if used & regs):
             return True
         a, b = self.r[rd], self.r[rs]
         res = None
         if name in ('mov', 'add', 'sub', 'and', 'or', 'xor', 'shl', 'shr', 'cmp'):
             res = {'mov': b, 'add': a + b, 'sub': a - b, 'and': a & b, 'or': a | b, 'xor': a ^ b,
                    'shl': a << (b & 15), 'shr': a >> (b & 15), 'cmp': a - b}[name] & 0xffff
+        elif name == 'not':
+            res = b ^ 0xffff
+        elif name == 'swp':
+            post.append(('r', rs, a))
+            res = b
         elif name in ('li', 'addi', 'andi', 'xori', 'cmpi'):
             res = {'li': imm, 'addi': a + imm, 'andi': a & imm, 'xori': a ^ imm, 'cmpi': a - imm}[name] & 0xffff
         elif name in ('set', 'seti'):
@@ -281,7 +319,7 @@ class Engine:
             if sp < 4:
                 post.append(('t', sp, v))
             elif sp < 9:
-                key, mask = (('cfg', 0x3fff), ('pins', 0xffff), ('role', 3), ('n', 0xffff), ('f', 1))[sp - 4]
+                key, mask = (('cfg', 0xffff), ('pins', 0xffff), ('role', 3), ('n', 0xffff), ('f', 1))[sp - 4]
                 post.append((key, 2 if key == 'role' and v & 2 else v & mask))
         elif name == 'pull':
             if not self.tx:
@@ -305,7 +343,7 @@ class Engine:
         elif name == 'halt':
             post.append(('on', False))
         if res is not None:
-            if name not in ('mov', 'li', 'pull', 'ld'):
+            if name not in ('mov', 'li', 'pull', 'ld', 'not', 'swp'):
                 post.append(('z', int(res == 0)))
             if name not in ('cmp', 'cmpi'):
                 post.append(('r', rd, res))
@@ -405,8 +443,9 @@ class Chip:
 class Bus:
     """Resolved wires with pull-ups; opposite levels driven at once are recorded."""
 
-    def __init__(self, *chips):
+    def __init__(self, *chips, down=0):
         self.chips, self.cycle, self.fights, self.trace = chips, 0, [], []
+        self.down = down                    # wires with a pull-down instead
 
     def step(self, ext=None):
         hi = lo = 0
@@ -419,7 +458,7 @@ class Bus:
                 hi, lo = (hi | 1 << net, lo) if v else (hi, lo | 1 << net)
         if hi & lo:
             self.fights.append((self.cycle, hi & lo))
-        wires = ~lo & 0xffff
+        wires = ~lo & (hi | ~self.down) & 0xffff
         self.trace.append(wires)
         for c in self.chips:
             c.step(wires)

@@ -1,6 +1,6 @@
 ; UART 8N1. Role A talks, role B listens, role M listens too.
 .signals tx
-.param BIT 417
+.param BIT (CLK + 57600) // 115200
         set t0, BIT
         set cfg, 7                  ; 8 bits, LSB first
         beat tx=a1 t0               ; idle

@@ -3,11 +3,11 @@
 ;   0x200 read + ACK, 0x300 read + NACK, 0x400 STOP.
 ; Pushed by every listener: 0x1xx address, 0x0xx data, 0x400 STOP; +0x800 when NACKed.
 .signals scl sda
-.param LOW 40
-.param HIGH 40
-.param HOLD 24
+.param LOW 50
+.param HIGH 50
+.param HOLD 30
 ; free time after STOP
-.param BUF 64
+.param BUF 80
 .param ADDR 0x50
         set t0, LOW
         set t1, HIGH

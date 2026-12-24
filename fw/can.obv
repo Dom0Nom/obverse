@@ -6,7 +6,7 @@
 ; A sent and acknowledged frame reports 0x5000. A lost or unacknowledged one is sent again.
 .signals can
 .agree from sof until idle c=0
-.param BIT 192
+.param BIT CLK // 250000
 .param BUF 0x3e0
         set t0, BIT
         set cfg, 15 | MSB | RUNANY | RESYNC | ARB | OD_can

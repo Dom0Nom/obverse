@@ -14,11 +14,14 @@ D, E, C, P = 4, 5, 6, 7
 SPECIAL = {n: i for i, n in enumerate(['t0', 't1', 't2', 't3', 'cfg', 'pins', 'role', 'n', 'f'])}
 ALU = {n: i for i, n in enumerate(
     ['mov', 'add', 'sub', 'and', 'or', 'xor', 'shl', 'shr', 'cmp', 'li', 'addi', 'andi', 'xori',
-     'cmpi', 'set', 'seti', 'pull', 'push', 'ld', 'st', 'sync', 'halt', 'nop', 'has'])}
+     'cmpi', 'set', 'seti', 'pull', 'push', 'ld', 'st', 'sync', 'halt', 'nop', 'has', 'swp', 'not'])}
 COND = {n: i for i, n in enumerate(['al', 'f', 'nf', 'm', 'nm', 'x', 'z', 'nz', 'run', 'djnz', 'call', 'ret'])}
 # cfg: [3:0] width-1, [4] msb first, [5] nrzi, [6] stretch, [7] arbitrate,
-#      [8] resync, [9] run counts equal bits (else ones), [13:10] open drain
+#      [8] resync, [9] run counts equal bits (else ones), [13:10] open drain,
+#      [14] pair: d and ~d on two signals, both low means the end,
+#      [15] halves: d and ~d are sent inverted in the first half (Manchester)
 MSB, NRZI, STRETCH, ARB, RESYNC, RUNANY = 1 << 4, 1 << 5, 1 << 6, 1 << 7, 1 << 8, 1 << 9
+PAIR, HALVES = 1 << 14, 1 << 15
 
 
 def beat(acts, t, pace=None, mid=0, back=None, crc=0, to=0):

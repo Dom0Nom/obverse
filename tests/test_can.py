@@ -28,10 +28,10 @@ def test_one_node_to_model_and_peers():
     fs = [CanFrame(0x123, bytes([0, 0, 0xff, 0xff])), CanFrame(0x7ff, b''), CanFrame(0, bytes(8)),
           CanFrame(0x2aa, b'', rtr=True, dlc=3)]
     bus = Bus(a, b)
-    run(bus, 3000, [ref])
+    run(bus, 3750, [ref])
     for f in fs:
         tx(a, *words(f))
-    run(bus, 140000, [ref], 3000)
+    run(bus, 175000, [ref], 3750)
     print(ref.violations, ref.frames, rx(a), rx(b))
     assert ref.frames == fs and not ref.violations
     assert rx(a) == [0x5000] * 4 and rx(b) == sum(map(heard, fs), [])
@@ -46,11 +46,11 @@ def test_loser_becomes_receiver_and_retries(seed):
         fs = [CanFrame(i, bytes(rng.randrange(256) for _ in range(n))) for i in ids]
         cs = chips(fw('can'), (I.B,) * 3)
         ref, bus = CanReceiver(0, 250_000, ack=False), Bus(*cs)
-        run(bus, 3000, [ref])
+        run(bus, 3750, [ref])
         for c, f in zip(cs, fs):
             tx(c, *words(f))
         flips, ext = set(), {}
-        for i in range(3000, 90000):
+        for i in range(3750, 112500):
             before = [c.eng[0].role for c in cs]
             ref.step(i, {0: bus.step() & 1})
             flips |= {(k, len(ref.frames)) for k, c in enumerate(cs) if before[k] == I.A and
@@ -67,8 +67,8 @@ def test_receives_model_frames_with_clock_error():
     for err in (-0.004, 0.004):
         b, = chips(fw('can'), (I.B,))
         f = CanFrame(0x555, bytes(range(8)))
-        t = CanTransmitter(0, f, 250_000, bit_rate_error=err, start=3000)
-        run(Bus(b), 40000, [t])
+        t = CanTransmitter(0, f, 250_000, bit_rate_error=err, start=3750)
+        run(Bus(b), 50000, [t])
         assert t.result == 'sent' and t.acked and rx(b) == heard(f)
 
 
@@ -78,6 +78,6 @@ def test_bad_crc_is_not_acknowledged():
     bits = frame_bits(f)
     bits[22] ^= 1
     b, = chips(fw('can'), (I.B,))
-    t = CanTransmitter(0, f, 250_000, start=3000, bits=[x for x, _ in stuff(bits)])
-    run(Bus(b), 40000, [t])
+    t = CanTransmitter(0, f, 250_000, start=3750, bits=[x for x, _ in stuff(bits)])
+    run(Bus(b), 50000, [t])
     assert rx(b)[-1] == 0x4001 and not t.acked

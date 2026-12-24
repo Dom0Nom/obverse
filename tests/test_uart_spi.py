@@ -6,9 +6,9 @@ from obverse.wire.spi import SpiSlave, SpiMaster
 
 def test_uart_three_roles():
     a, b, m = chips(fw('uart'), (I.A, I.B, I.M))
-    bus, ref, data = Bus(a, b, m), UartRx(0, 115107.9), [0x55, 0, 0xff, 0xa3, 0x5a]
+    bus, ref, data = Bus(a, b, m), UartRx(0, 115163.1), [0x55, 0, 0xff, 0xa3, 0x5a]
     tx(a, *data)
-    for i in range(30000):
+    for i in range(38000):
         ref.step(i, {0: bus.step() & 1})
     assert ref.bytes == data and not ref.errors
     assert rx(b) == data and rx(m) == data and not bus.fights
@@ -18,11 +18,11 @@ def test_uart_three_roles():
 def test_uart_listener_against_model(err):
     b, = chips(fw('uart'), (I.B,))
     if True:
-        bus, t = Bus(b), UartTx(0, 115107.9, baud_error=err)
+        bus, t = Bus(b), UartTx(0, 115163.1, baud_error=err)
         t.send([0x31, 0x80, 0x7f])
         for _ in range(1000):
             bus.step()
-        for i in range(16000):
+        for i in range(20000):
             v = t.step(i, {0: 1})
             bus.step({0: v[0] if isinstance(v, dict) else v})
         assert rx(b)[-3:] == [0x31, 0x80, 0x7f], (err, rx(b))

@@ -6,6 +6,7 @@ Loop counts are how many instructions to go back, this one included, minus 1.
 """
 import re
 from . import isa as I
+from .clock import CLOCK_HZ
 
 
 class AsmError(Exception):
@@ -26,10 +27,11 @@ class Program:
 
 
 def assemble(text, **params):
-    env = {k: getattr(I, k) for k in ('MSB', 'NRZI', 'STRETCH', 'ARB', 'RESYNC', 'RUNANY')}
+    env = {k: getattr(I, k) for k in ('MSB', 'NRZI', 'STRETCH', 'ARB', 'RESYNC', 'RUNANY', 'PAIR', 'HALVES')}
+    env['CLK'] = CLOCK_HZ
     sig, labels, items, agree = {}, {}, [], None
     for ln, raw in enumerate(text.splitlines(), 1):
-        s = raw.split(';')[0].strip()
+        s = re.sub(r'\{(.+?)\}', lambda m: str(num(m[1], env)), raw.split(';')[0]).strip()
         if not s:
             continue
         if s.startswith('.signals'):

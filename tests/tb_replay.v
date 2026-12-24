@@ -20,7 +20,7 @@ module tb;
     if (men) begin if (mwe) mem[ma] <= md; else mq <= mem[ma]; end
     h_busy <= rst_n; if (h_ack) h_addr <= h_addr + 7;
   end
-  localparam W = 241;
+  localparam W = 247;
   wire [W-1:0] st [0:3];
   genvar g;
   generate for (g = 0; g < 4; g = g + 1) begin : pk
@@ -28,7 +28,7 @@ module tb;
       dut.eng[g].u.f, dut.eng[g].u.m, dut.eng[g].u.x, dut.eng[g].u.z, dut.eng[g].u.late, dut.eng[g].u.mem2,
       dut.eng[g].u.nxt_v, dut.eng[g].u.cur_v, dut.eng[g].u.cnt, dut.eng[g].u.mcnt, dut.eng[g].u.sampled,
       dut.eng[g].u.armed, dut.eng[g].u.acnt, dut.eng[g].u.waiting, dut.eng[g].u.early, dut.eng[g].u.lvl,
-      dut.eng[g].u.run, dut.eng[g].u.last, dut.eng[g].u.out, dut.eng[g].u.oe, dut.eng[g].u.hold, dut.eng[g].u.sin,
+      dut.eng[g].u.run, dut.eng[g].u.last, dut.eng[g].u.out, dut.eng[g].u.oe, dut.eng[g].u.flip, dut.eng[g].u.hold, dut.eng[g].u.sin,
       dut.eng[g].u.snap, dut.eng[g].u.r0, dut.eng[g].u.r1, dut.eng[g].u.r2, dut.eng[g].u.r3, dut.eng[g].u.d,
       dut.eng[g].u.e, dut.eng[g].u.c, dut.eng[g].u.p};
   end endgenerate

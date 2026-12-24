@@ -5,7 +5,7 @@ project:
   discord:      ""
   description:  "Protocol processor whose programs describe the wire; a role register makes the chip either side, or the sniffer"
   language:     "Verilog"
-  clock_hz:     48000000
+  clock_hz:     60000000
   tiles: "8x4"
   top_module:  "tt_um_dom0nom_obverse"
   source_files:
