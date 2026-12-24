@@ -8,3 +8,4 @@ test/results.xml
 test/__pycache__/
 *.fst
 test/gate_level_netlist.v
+formal/proofs_*/

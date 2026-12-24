@@ -46,3 +46,29 @@ jobs:
             test/tb.fst
             test/results.xml
             test/output/*
+
+  model:
+    # Programs on the simulated chip and on the Verilog at once, the agreement
+    # checker, and the formal proofs.
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v7
+
+      - name: Install Yosys, sby, Verilator and solvers
+        uses: YosysHQ/setup-oss-cad-suite@v3
+
+      - name: Setup python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+
+      - name: Programs against the wire models and the RTL
+        run: |
+          export OSS=$(dirname "$(which yosys)")
+          python -m pip install pytest==8.4.2 pytest-xdist
+          RTL=1 PYTHONPATH=. python tests/replay.py
+          RTL=1 PYTHONPATH=. python -m pytest -q -n 4 tests
+
+      - name: Proofs
+        run: sby -f formal/proofs.sby

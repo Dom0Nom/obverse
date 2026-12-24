@@ -1,4 +1,4 @@
-"""Assembler, with the knowledge check (docs/knowledge.md).
+"""Assembler, with the agreement checker (docs/verification.md).
 
   beat scl=a1 sda=ad t1 @scl mid loop.2 crc to stuff rep
   pick a sda~ | scl=0 -> label        [ab] li r0, 5        b.f label
