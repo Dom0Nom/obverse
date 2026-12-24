@@ -383,7 +383,7 @@ class Engine:
 class Chip:
     """Pins 0-7 uio, 8-11 uo (read back internally), 12-15 ui."""
 
-    def __init__(self, depth=4):
+    def __init__(self, depth=16):
         self.mem, self.depth = [0] * 1024, depth
         self.eng = [Engine(self, i) for i in range(4)]
         self.s1 = self.s2 = 0xffff

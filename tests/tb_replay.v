@@ -7,7 +7,7 @@ module tb;
   wire [9:0] ma; wire mwe, men; wire [31:0] md, mbm; reg [31:0] mq;
   reg [31:0] go = 0; reg [18:0] pu = 0; reg [2:0] po = 0;
   reg h_busy = 0; reg [9:0] h_addr = 0;
-  wire go_ack, h_ack, h_qv, fight; wire [31:0] h_q; wire [11:0] tx_n, rx_n; wire [3:0] on, m, x, late; wire [7:0] role;
+  wire go_ack, h_ack, h_qv, fight; wire [31:0] h_q; wire [19:0] tx_n, rx_n; wire [3:0] on, m, x, late; wire [7:0] role;
   obv_core dut (.clk(clk), .rst_n(rst_n), .wires(wires), .pad_v(pad_v), .pad_oe(pad_oe),
     .ma(ma), .mwe(mwe), .men(men), .md(md), .mbm(mbm), .mq(mq),
     .go_req(go[30]), .go_e(go[29:28]), .go_role(go[27:26]), .go_pins(go[25:10]), .go_pc(go[9:0]), .go_ack(go_ack),

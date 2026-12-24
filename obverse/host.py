@@ -36,5 +36,8 @@ class Host:
                 await self.xfer(bytes([6, engine, 0]) + b''.join(w.to_bytes(2, 'big') for w in part))
 
     async def take(self, engine):
-        r = await self.xfer(bytes([7, engine]) + bytes(9))
-        return [int.from_bytes(r[3 + 2 * i:5 + 2 * i], 'big') for i in range(r[2])]
+        n = (await self.xfer(bytes([7, engine, 0])))[2]
+        if not n:
+            return []
+        r = await self.xfer(bytes([7, engine]) + bytes(1 + 2 * n))
+        return [int.from_bytes(r[3 + 2 * i:5 + 2 * i], 'big') for i in range(n)]

@@ -102,3 +102,23 @@ async def test_two_protocols_at_once(dut):
     dut._log.info(f'{got} {ser}')
     assert got[0][:2] == [0x81, 0x7e] and got[1][:2] == [0x3c, 0xa5]
     assert ser[3] == [0x55, 0x99, 0x0f]
+
+
+@cocotb.test()
+async def test_no_word_is_lost_between_reads(dut):
+    """The queue is read while words keep arriving: each comes out exactly once."""
+    h = await boot(dut)
+    await h.load(fw('uart', BIT=60).words)
+    await h.start(1, I.B, 0x7654)
+    await h.start(0, I.A, 0x7654)
+    want, got = [(37 * i + 11) & 0xff for i in range(48)], []
+    for i in range(0, 48, 12):
+        await h.send(0, want[i:i + 12])
+        got += await h.take(1)
+    for _ in range(80):
+        got += await h.take(1)
+        if len(got) >= 48:
+            break
+    assert got == want
+    s = await h.status()
+    assert not s['engines'][1]['late'] and not s['fight']

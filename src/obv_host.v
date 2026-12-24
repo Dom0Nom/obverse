@@ -5,7 +5,7 @@
  *   02 addr16 (dummy) word32...    read it back
  *   03 {role,2'b0,engine} pins16 pc16   reset an engine and start it
  *   04 mask                        stop engines
- *   05 (dummy) 6 bytes             {on, fight, overrun, 2'b0}, 4 x {role, m, x, late, rx level}, any
+ *   05 (dummy) 5 bytes             {on, fight, overrun, 2'b0}, 4 x {role, m, x, late, rx level, at most 7}
  *   06 engine (free) word16...     queue words to an engine; the reply byte says how many fit
  *   07 engine (count) word16...    take words; the reply byte says how many there are
  *
@@ -30,7 +30,7 @@ module obv_host (
     output reg         rx_pop,
     output reg  [1:0]  rx_e,
     input  wire [15:0] rx_w,
-    input  wire [11:0] tx_n, rx_n,
+    input  wire [19:0] tx_n, rx_n,
     output reg         h_req, h_we,
     output reg  [9:0]  h_a,
     output reg  [31:0] h_d,
@@ -54,13 +54,14 @@ module obv_host (
   reg [1:0]  ph;           // byte phase inside a word
   reg [23:0] acc;
   reg [31:0] q;
-  reg [2:0]  left;
+  reg [4:0]  left;
   reg        over;         // a memory word arrived before the last one was written
   assign miso = mo[7];
   wire [7:0] b = {sh, mosi_s[1]};
   wire byte_v = rise && bits == 3'd7;
   wire [1:0] se = idx[1:0] - 2'd1;                 // status: engine shown after this byte
-  wire [2:0] fre = 3'd4 - tx_n[3*b[1:0] +: 3];
+  wire [4:0] fre = 5'd16 - tx_n[5*b[1:0] +: 5];
+  wire [4:0] lev = rx_n[5*se +: 5];
 
   always @(posedge clk) begin
     stop <= 0; tx_v <= 0; rx_pop <= 0;
@@ -115,19 +116,20 @@ module obv_host (
             default: ;
           endcase
           8'h04: if (idx == 1) stop <= b[3:0];
-          8'h05: if (idx <= 3'd4) mo <= {role[2*se +: 2], m[se], x[se], late[se], rx_n[3*se +: 3]};
+          8'h05: if (idx <= 3'd4) mo <= {role[2*se +: 2], m[se], x[se], late[se], |lev[4:3] ? 3'd7 : lev[2:0]};
           8'h06:
-            if (idx == 1) begin tx_e <= b[1:0]; ph <= 0; mo <= {5'd0, fre}; end
+            if (idx == 1) begin tx_e <= b[1:0]; ph <= 0; mo <= {3'd0, fre}; end
             else if (idx > 3'd2) begin
               ph <= ph ^ 2'd1; hi <= b;
               if (ph[0]) begin tx_v <= 1; tx_w <= {hi, b}; end
             end
           8'h07:
-            if (idx == 1) begin rx_e <= b[1:0]; ph <= 0; left <= rx_n[3*b[1:0] +: 3]; mo <= {5'd0, rx_n[3*b[1:0] +: 3]}; end
+            if (idx == 1) begin rx_e <= b[1:0]; ph <= 0; left <= rx_n[5*b[1:0] +: 5]; mo <= {3'd0, rx_n[5*b[1:0] +: 5]}; end
             else if (left != 0) begin
               ph <= ph ^ 2'd1;
-              if (!ph[0]) begin mo <= rx_w[15:8]; hi <= rx_w[7:0]; rx_pop <= 1; end
-              else begin mo <= hi; left <= left - 3'd1; end
+              // Popped with the low byte: a word prepared but never clocked out stays queued.
+              if (!ph[0]) mo <= rx_w[15:8];
+              else begin mo <= rx_w[7:0]; rx_pop <= 1; left <= left - 5'd1; end
             end
           default: ;
         endcase

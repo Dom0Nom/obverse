@@ -35,7 +35,7 @@ module obv_core (
     input  wire         rx_pop,
     input  wire [1:0]   rx_e,
     output wire [15:0]  rx_w,
-    output wire [11:0]  tx_n, rx_n,   // queue levels, 3 bits per engine
+    output wire [19:0]  tx_n, rx_n,   // queue levels, 5 bits per engine
     input  wire         h_req, h_we,  // held until h_ack
     input  wire [9:0]   h_a,
     input  wire [31:0]  h_d,
@@ -111,14 +111,14 @@ module obv_core (
         .mem_req(req[g]), .mem_we(we[g]), .mem_addr(da[10*g +: 10]), .mem_d(dd[16*g +: 16]), .pc(pc[10*g +: 10]),
         .done_o(done_n[g]),
         .go(go), .stop(stop[g]), .go_pc(go_pc), .go_role(go_role), .go_pins(go_pins),
-        .tx_empty(tx_n[3*g +: 3] == 3'd0), .tx_word(txh[16*g +: 16]), .tx_pop(pop[g]),
-        .rx_full(rx_n[3*g + 2]), .rx_push(push[g]), .rx_word(rw[16*g +: 16]),
+        .tx_empty(tx_n[5*g +: 5] == 5'd0), .tx_word(txh[16*g +: 16]), .tx_pop(pop[g]),
+        .rx_full(rx_n[5*g + 4]), .rx_push(push[g]), .rx_word(rw[16*g +: 16]),
         .pin_in(s2), .sig_v(sv[4*g +: 4]), .sig_oe(soe[4*g +: 4]), .pins(pins[16*g +: 16]),
         .on(on[g]), .m(m[g]), .x(x[g]), .late(late[g]), .role(role[2*g +: 2]));
     obv_fifo txq (.clk(clk), .rst_n(rst_n), .flush(go), .push(tx_v && tx_e == g), .d(tx_w),
-                  .pop(pop[g]), .q(txh[16*g +: 16]), .n(tx_n[3*g +: 3]));
+                  .pop(pop[g]), .q(txh[16*g +: 16]), .n(tx_n[5*g +: 5]));
     obv_fifo rxq (.clk(clk), .rst_n(rst_n), .flush(go), .push(push[g]), .d(rw[16*g +: 16]),
-                  .pop(rx_pop && rx_e == g), .q(rxh[16*g +: 16]), .n(rx_n[3*g +: 3]));
+                  .pop(rx_pop && rx_e == g), .q(rxh[16*g +: 16]), .n(rx_n[5*g +: 5]));
   end endgenerate
   assign rx_w = rxh[16*rx_e +: 16];
 
@@ -141,21 +141,21 @@ module obv_core (
     end
 endmodule
 
-module obv_fifo (
+module obv_fifo (                    // 16 words
     input  wire clk, rst_n, flush, push, pop,
     input  wire [15:0] d,
     output wire [15:0] q,
-    output reg  [2:0]  n
+    output reg  [4:0]  n
 );
-  reg [63:0] w;
-  reg [1:0]  rp, wp;
+  reg [255:0] w;
+  reg [3:0]   rp, wp;
   assign q = w[16*rp +: 16];
-  wire do_push = push && !n[2], do_pop = pop && n != 3'd0;
+  wire do_push = push && !n[4], do_pop = pop && n != 5'd0;
   always @(posedge clk)
     if (!rst_n || flush) begin n <= 0; rp <= 0; wp <= 0; if (!rst_n) w <= 0; end
     else begin
-      if (do_push) begin w[16*wp +: 16] <= d; wp <= wp + 2'd1; end
-      if (do_pop) rp <= rp + 2'd1;
-      n <= n + {2'd0, do_push} - {2'd0, do_pop};
+      if (do_push) begin w[16*wp +: 16] <= d; wp <= wp + 4'd1; end
+      if (do_pop) rp <= rp + 4'd1;
+      n <= n + {4'd0, do_push} - {4'd0, do_pop};
     end
 endmodule

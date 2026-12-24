@@ -29,7 +29,7 @@ module tt_um_dom0nom_obverse (
   wire [1:0]  go_e, go_role, tx_e, rx_e;
   wire [3:0]  stop, on, m, x, late;
   wire [7:0]  role;
-  wire [11:0] tx_n, rx_n;
+  wire [19:0] tx_n, rx_n;
 
   obv_core core (
       .clk(clk), .rst_n(rn), .wires({ui_in[3:0], 4'h0, uio_in}), .pad_v(pad_v), .pad_oe(pad_oe),

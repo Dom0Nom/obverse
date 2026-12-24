@@ -1,16 +1,19 @@
 SIM ?= icarus
 TOPLEVEL_LANG ?= verilog
 SRC_DIR = $(PWD)/../src
-PROJECT_SOURCES = project.v obv_core.v obv_engine.v obv_host.v
+PROJECT_SOURCES = project.v obv_core.v obv_engine.v obv_host.v sram_bb.v
+# IHP's behavioural model of the SRAM macro, for RTL and gate level
+VERILOG_SOURCES += $(PWD)/sram_model/RM_IHPSG13_1P_1024x32_c2_bm_bist.v $(PWD)/sram_model/RM_IHPSG13_1P_core_behavioral_bm_bist.v
+COMPILE_ARGS += -DFUNCTIONAL -DSIM
 ifneq ($(GATES),yes)
 SIM_BUILD = sim_build/rtl
-VERILOG_SOURCES += $(addprefix $(SRC_DIR)/,$(PROJECT_SOURCES)) $(PWD)/sram_sim.v
+VERILOG_SOURCES += $(addprefix $(SRC_DIR)/,$(PROJECT_SOURCES))
 else
 SIM_BUILD = sim_build/gl
-COMPILE_ARGS += -DGL_TEST -DFUNCTIONAL -DSIM
+COMPILE_ARGS += -DGL_TEST
 VERILOG_SOURCES += $(PDK_ROOT)/ihp-sg13cmos5l/libs.ref/sg13cmos5l_io/verilog/sg13cmos5l_io.v
 VERILOG_SOURCES += $(PDK_ROOT)/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/verilog/sg13cmos5l_stdcell.v
-VERILOG_SOURCES += $(PWD)/gate_level_netlist.v $(PWD)/sram_sim.v
+VERILOG_SOURCES += $(wildcard $(PDK_ROOT)/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/verilog/sg13cmos5l_udp.v) $(PWD)/gate_level_netlist.v
 endif
 COMPILE_ARGS += -I$(SRC_DIR)
 VERILOG_SOURCES += $(PWD)/tb.v
