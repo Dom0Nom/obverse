@@ -31,6 +31,10 @@ command per chip select, most significant bit first.
 | `06` engine, free, word16 ... | queue words; the third byte read back says how many fit |
 | `07` engine, count, word16 ... | fetch words; the third byte read back says how many there are |
 
+`overrun` means that memory had no spare turn in time, so a word was not written or was
+read too late. It takes four engines that never wait for anything. Reading the status
+clears it.
+
 RX_READY is high while any engine has words for the host, FAULT while a sticky flag
 is set, RUNNING while an engine runs.
 

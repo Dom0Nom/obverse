@@ -164,3 +164,23 @@ async def test_debug_ports_and_a_phy(dut):
     got = await collect(h, (3,), 6)
     assert got[3][:6] == sound[:6], got
     assert not (await h.status())['fight']
+
+
+@cocotb.test()
+async def test_starved_host_is_told(dut):
+    """Four engines that never wait leave the host no memory turn. It must learn that."""
+    h = await boot(dut)
+    await h.load(assemble('here: b here').words)
+    await h.load([0x11111111, 0x22222222], 0x100)
+    for e in range(3):
+        await h.start(e, I.M)
+    assert await h.read(2, 0x100) == [0x11111111, 0x22222222]      # one spare turn in four is plenty
+    assert not (await h.status())['overrun']
+    await h.start(3, I.M)
+    await h.read(2, 0x100)
+    assert (await h.status())['overrun']
+    await h.stop()
+    await h.read(1, 0x100)
+    await h.status()
+    assert await h.read(2, 0x100) == [0x11111111, 0x22222222]
+    assert not (await h.status())['overrun']

@@ -55,7 +55,7 @@ module obv_host (
   reg [23:0] acc;
   reg [31:0] q;
   reg [4:0]  left;
-  reg        over;         // a memory word arrived before the last one was written
+  reg        over;         // memory had no spare turn in time: a word was not written, or read too late
   assign miso = mo[7];
   wire [7:0] b = {sh, mosi_s[1]};
   wire byte_v = rise && bits == 3'd7;
@@ -101,7 +101,7 @@ module obv_host (
             else begin
               ph <= ph + 2'd1;
               case (ph)
-                2'd0: begin mo <= q[31:24]; acc <= q[23:0]; h_a <= h_a + 10'd1; h_req <= 1; end
+                2'd0: begin if (h_req) over <= 1; mo <= q[31:24]; acc <= q[23:0]; h_a <= h_a + 10'd1; h_req <= 1; end
                 2'd1: mo <= acc[23:16];
                 2'd2: mo <= acc[15:8];
                 default: mo <= acc[7:0];

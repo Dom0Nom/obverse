@@ -1,4 +1,9 @@
 #!/bin/bash
-# Run a command with hard limits so it cannot disturb the machine.
-exec systemd-run --user --scope --quiet -p MemoryMax=3G -p MemorySwapMax=0 -p CPUQuota=${CPU:-200%} -p TasksMax=200 \
-  nice -n 19 timeout "${LIMIT:-300}" "$@"
+# Run a command with hard limits so it cannot disturb the machine: 2 GB for
+# everything together, no swap, and 1.5 GB of address space for any one process.
+# The second limit is reached first: the program gets an ordinary "out of memory"
+# error and fails visibly, instead of the kernel killing it (which alarms the
+# desktop). OOMPolicy keeps the rest alive to report it if that ever happens.
+ulimit -v $((${AS_MB:-1500} * 1024))
+exec systemd-run --user --scope --quiet -p MemoryMax=2G -p MemorySwapMax=0 -p OOMPolicy=continue \
+  -p CPUQuota=${CPU:-200%} -p TasksMax=200 nice -n 19 timeout "${LIMIT:-300}" "$@"
