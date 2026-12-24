@@ -22,15 +22,19 @@ def pack(s):
     return v
 
 
-def build():
-    out = ROOT / 'runs/replay.vvp'
-    srcs = [ROOT / 'tests/tb_replay.v', *(ROOT / 'src').glob('obv_*.v')]
+def build(verilator=True):
+    """Verilator for speed; Icarus (ICARUS=1) to see unknown values."""
+    out = ROOT / ('runs/vl/replay' if verilator else 'runs/replay.vvp')
+    srcs = [ROOT / 'tests/tb_replay.v', *sorted((ROOT / 'src').glob('obv_*.v'))]
     if not out.exists() or any(s.stat().st_mtime > out.stat().st_mtime for s in srcs):
-        out.parent.mkdir(exist_ok=True)
-        tmp = out.with_suffix(f'.{os.getpid()}')
-        subprocess.run([BIN / 'iverilog', '-g2005-sv', '-Wall', '-Wno-timescale', '-o', tmp, *srcs], check=True)
-        tmp.rename(out)
-    return out
+        out.parent.mkdir(parents=True, exist_ok=True)
+        if verilator:
+            subprocess.run([BIN / 'verilator', '--binary', '--timing', '-O3', '-Wno-fatal', '-Wno-WIDTH', '-Wno-lint',
+                            '-Wno-style', '--top-module', 'tb', '-CFLAGS', '-O2', '-j', '2', '--Mdir', out.parent,
+                            '-o', 'replay', *srcs], check=True, stdout=subprocess.DEVNULL)
+        else:
+            subprocess.run([BIN / 'iverilog', '-g2005-sv', '-Wall', '-Wno-timescale', '-o', out, *srcs], check=True)
+    return [out] if verilator else [BIN / 'vvp', out]
 
 
 def check(chip, d):
@@ -42,9 +46,9 @@ def check(chip, d):
             go = 0 if g is None else 1 << 30 | g[0] << 28 | g[1] << 26 | g[2] << 10 | g[3]
             pu = 0 if ev['push'] is None else 1 << 18 | ev['push'][0] << 16 | ev['push'][1]
             po = 0 if ev['pop'] is None else 4 | ev['pop']
-            f.write(f"{ev['wires']:x} {go:x} {pu:x} {po:x} {pv & poe:x} {poe:x} " +
-                    ' '.join(f'{pack(s):x}' if s else 'x' for s in st) + '\n')
-    r = subprocess.run([BIN / 'vvp', build(), f'+dir={d}'], capture_output=True, text=True)
+            f.write(f"{ev['wires']:x} {go:x} {pu:x} {po:x} {pv & poe:x} {poe:x} {sum(1 << i for i, s in enumerate(st) if s):x} " +
+                    ' '.join(f'{pack(s):x}' if s else '0' for s in st) + '\n')
+    r = subprocess.run([*build(not os.environ.get('ICARUS')), f'+dir={d}'], capture_output=True, text=True)
     if 'REPLAY OK' not in r.stdout:
         raise AssertionError('RTL differs from the model\n' + explain(r.stdout) + r.stdout[-1500:] + r.stderr[-500:])
     shutil.rmtree(d)
@@ -68,4 +72,4 @@ def explain(out):
 
 
 if __name__ == '__main__':
-    build()
+    build(not os.environ.get('ICARUS'))

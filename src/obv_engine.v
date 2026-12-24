@@ -107,11 +107,11 @@ module obv_engine (
   function [15:0] shin; input [15:0] v; input b; input msb; input [3:0] w; input [15:0] mk;
     shin = msb ? ({v[14:0], b} & mk) : (((v & mk) >> 1) | ({15'd0, b} << w));
   endfunction
-  integer k;
-  reg         s_d, s_dk, s_e, s_eb, s_f, s_fb, s_bad, s_lost, s_any, s_first, s_db, s_raw, s_isd;
+  integer k, j;
+  reg         s_d, s_e, s_eb, s_f, s_fb, s_bad, s_lost, s_any, s_first, s_db, s_raw, s_isd;
   reg  [2:0]  v;
   always @* begin
-    s_d = 0; s_dk = 0; s_e = 0; s_eb = 0; s_f = 0; s_fb = 0; s_bad = 0; s_lost = 0; s_any = 0; s_first = 0; s_isd = 0;
+    s_raw = 0; s_d = 0; s_e = 0; s_eb = 0; s_f = 0; s_fb = 0; s_bad = 0; s_lost = 0; s_any = 0; s_first = 0; s_isd = 0;
     v = 0;
     for (k = 3; k >= 0; k = k - 1) begin          // the lowest signal wins
       v = cur_act[4*k +: 3];
@@ -122,9 +122,8 @@ module obv_engine (
       if ((v == V0 || v == V1) && s[k] != v[0]) s_bad = 1;
       if (v == VF) begin s_f = 1; s_fb = s[k]; end
       if (v == VE) begin s_e = 1; s_eb = s[k]; end
-      if (v == VD || v == VND) begin s_d = 1; s_raw = s[k] ^ v[0]; s_dk = 1; end
+      if (v == VD || v == VND) begin s_d = 1; s_raw = s[k] ^ v[0]; end
     end
-    if (!s_dk) s_raw = 0;
     s_db = c_nrzi ? ~(s_raw ^ lvl) : s_raw;
   end
   wire        s_bit   = s_isd ? s_db : s_first;
@@ -146,18 +145,18 @@ module obv_engine (
   reg  [3:0] out_n, oe_n;
   reg  [3:0] a;
   always @* begin
-    out_n = out; oe_n = lost ? 4'd0 : oe; a = 0;
-    if (do_drive) for (k = 0; k < 4; k = k + 1) begin
-      a = nxt[4*k +: 4];
+    j = 0; out_n = out; oe_n = lost ? 4'd0 : oe; a = 0;
+    if (do_drive) for (j = 0; j < 4; j = j + 1) begin
+      a = nxt[4*j +: 4];
       if (a != 4'd0) begin
-        oe_n[k] = mine(a, role_s);
+        oe_n[j] = mine(a, role_s);
         if (mine(a, role_s)) case (a[2:0])
-          V0: out_n[k] = 1'b0;
-          V1: out_n[k] = 1'b1;
-          VD: out_n[k] = d_wire;
-          VND: out_n[k] = ~d_wire;
-          VF: out_n[k] = f_s;
-          default: out_n[k] = e_head;
+          V0: out_n[j] = 1'b0;
+          V1: out_n[j] = 1'b1;
+          VD: out_n[j] = d_wire;
+          VND: out_n[j] = ~d_wire;
+          VF: out_n[j] = f_s;
+          default: out_n[j] = e_head;
         endcase
       end
     end

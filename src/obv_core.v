@@ -90,7 +90,8 @@ module obv_core (
       k1 <= 0; k2 <= 0; e1 <= 0; e2 <= 0; h_qv <= 0; req_q <= 0; we_q <= 0; da_q <= 0; dd_q <= 0; stalled <= 0;
       ir <= 0; ldq <= 0;
     end else begin
-      req_q <= req[slot]; we_q <= we[slot]; da_q <= da[10*slot +: 10]; dd_q <= dd[16*slot +: 16];
+      req_q <= req[slot] && !go_ack;   // a restart needs this turn for its first fetch
+       we_q <= we[slot]; da_q <= da[10*slot +: 10]; dd_q <= dd[16*slot +: 16];
       stalled[slot] <= on[slot] && !done_n[slot] && !go_ack;
       k1 <= req_q ? (we_q ? 2'd0 : 2'd2) : steal ? (h_we ? 2'd0 : 2'd3) : 2'd1;
       e1 <= me; k2 <= k1; e2 <= e1;

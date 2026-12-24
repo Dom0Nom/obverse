@@ -32,8 +32,8 @@ module tb;
       dut.eng[g].u.snap, dut.eng[g].u.r0, dut.eng[g].u.r1, dut.eng[g].u.r2, dut.eng[g].u.r3, dut.eng[g].u.d,
       dut.eng[g].u.e, dut.eng[g].u.c, dut.eng[g].u.p};
   end endgenerate
-  reg [1023:0] dir; integer fd, rc, cyc, bad, i;
-  reg [15:0] w_n, ev, eoe; reg [31:0] go_n; reg [18:0] pu_n; reg [2:0] po_n; reg [W-1:0] want [0:3];
+  string dir; integer fd;integer  rc, cyc, bad, i;
+  reg [15:0] w_n, ev, eoe; reg [31:0] go_n; reg [18:0] pu_n; reg [2:0] po_n; reg [3:0] live; reg [W-1:0] want [0:3];
   always #5 clk = ~clk;
   initial begin
     rc = $value$plusargs("dir=%s", dir);
@@ -44,14 +44,14 @@ module tb;
     while (dut.slot != 0) @(negedge clk);
     rst_n = 1;
     while (!$feof(fd) && bad < 3) begin
-      rc = $fscanf(fd, "%h %h %h %h %h %h %h %h %h %h\n", w_n, go_n, pu_n, po_n, ev, eoe, want[0], want[1], want[2], want[3]);
-      if (rc == 10) begin
+      rc = $fscanf(fd, "%h %h %h %h %h %h %h %h %h %h %h\n", w_n, go_n, pu_n, po_n, ev, eoe, live, want[0], want[1], want[2], want[3]);
+      if (rc == 11) begin
         wires = w_n; go = go_n; pu = pu_n; po = po_n;
         @(negedge clk);              // state after the clock
         if ((pad_v & pad_oe) !== ev || pad_oe !== eoe) begin
           $display("PADS cycle %0d rtl %h/%h model %h/%h", cyc, pad_v & pad_oe, pad_oe, ev, eoe); bad = bad + 1; end
         for (i = 0; i < 4; i = i + 1)
-          if (^want[i] !== 1'bx && st[i] !== want[i]) begin
+          if (live[i] && st[i] !== want[i]) begin
             $display("DIFF %0d %0d %h %h", cyc, i, st[i], want[i]); bad = bad + 1; end
         cyc = cyc + 1;
       end

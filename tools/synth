@@ -1,0 +1,8 @@
+#!/bin/bash
+# Mapped area and a pre-layout timing estimate. Usage: tools/synth [top]
+cd "$(dirname "$0")/.." || exit 1
+if [ -z "$CAPPED" ]; then CAPPED=1 LIMIT=600 exec tools/capped "$0" "$@"; fi
+P=/mnt/fast/asic/pdk/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lib; T=${1:-obv_core}
+L=$(ls $P/*typ_1p20V_25C.lib); mkdir -p runs
+/mnt/fast/asic/oss-cad-suite/bin/yosys -q -l runs/synth_$T.log -p "read_verilog -Isrc src/*.v; synth -flatten -top $T; dfflibmap -liberty $L; abc -liberty $L -D ${PS:-20000}; opt_clean -purge; tee -o runs/area_$T.txt stat -liberty $L; write_verilog -noattr runs/$T.nl.v" 2>&1 | tail -5
+grep -E 'Chip area|cells|dfrbp|sequential' runs/area_$T.txt; grep -E 'latch|conflict' -i runs/synth_$T.log | grep -vi 'no latch' | head -5

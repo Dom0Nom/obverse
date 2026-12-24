@@ -36,7 +36,7 @@ class Engine:
         self.lvl, self.run, self.last = 1, 0, 0
         self.out = self.oe = self.hold = self.snap = 0
         self.mem2 = False           # second slot of a memory instruction
-        self.post, self.starting = [], False
+        self.post, self.starting = [], None
 
     # ------------------------------------------------------------ beat unit
     def mine(self, act):
@@ -75,7 +75,7 @@ class Engine:
         """Every party, the driver included, takes its data from the wire."""
         w, cfg = self.cur, self.cfg
         self.sampled = True
-        got_d = counted = lost = False
+        got_d = got_e = got_f = counted = lost = False      # the lowest signal wins
         for k in range(4):
             act = w >> 4 * k & 15
             v, b = act & 7, s >> k & 1
@@ -87,9 +87,12 @@ class Engine:
                 if b != v & 1:
                     self.m = 1
             elif v == I.VF:
-                self.f = b
+                self.f = self.f if got_f else b
+                got_f = True
             elif v == I.VE:
-                self.shift(I.E, b)
+                if not got_e:
+                    self.shift(I.E, b)
+                got_e = True
             elif not got_d:
                 got_d = True
                 b ^= v == I.VND
@@ -129,7 +132,7 @@ class Engine:
         mid = cur is not None and cur >> 21 & 1
         unsampled = cur is not None and not self.sampled
         edge = cfg & I.RESYNC and self.role != I.A and mid and (sin ^ sprev) & 1
-        mz = self.mcnt == 0
+        mz, settling = self.mcnt == 0, self.acnt > 0
         if self.cnt:
             self.cnt -= 1
         if self.mcnt:
@@ -175,7 +178,7 @@ class Engine:
         if over and not self.waiting:
             self.waiting, self.mcnt = True, self.t[3]
             mz = False
-        hit = (sin >> k & 1) == want and not (own and self.acnt)
+        hit = (sin >> k & 1) == want and not (own and settling)
         if not hit and nxt >> 26 & 1 and self.waiting and mz:
             self.x = hit = 1
         if hit:
@@ -295,6 +298,7 @@ class Engine:
             if not self.mem2:
                 if name == 'st':
                     self.chip.mem[(b + imm) & 0x3ff] = a
+                    self.chip.lowest_store = min(self.chip.lowest_store, (b + imm) & 0x3ff)
                 return True
             if name == 'ld':
                 res = self.chip.mem[(b + imm) & 0x3ff] & 0xffff
@@ -328,6 +332,7 @@ class Chip:
         self.s1 = self.s2 = 0xffff
         self.pad_v = self.pad_oe = 0
         self.fight = 0
+        self.lowest_store = 1024
         self.feed, self.got = [deque() for _ in range(4)], [[] for _ in range(4)]
         self.log = None             # per-cycle record for the RTL replay
         self.level = [0] * 4, [0] * 4   # queue levels at the start of the cycle
@@ -339,8 +344,7 @@ class Chip:
 
     def go(self, tid, pc, role, pins=0x3210):
         e = self.eng[tid]
-        e.reset()
-        e.pc, e.role, e.pins, e.starting = pc, role, pins, True   # runs from its next slot
+        e.starting = pc, role, pins         # takes effect in the engine's next slot
         return e
 
     def pads(self):
@@ -380,8 +384,11 @@ class Chip:
         ev = dict(wires=wires, go=None, push=None, pop=None)
         e = self.eng[self.now & 3]
         if e.starting:
-            e.starting, e.on, e.waiting = False, True, False
-            ev['go'] = (e.tid, e.role, e.pins, e.pc)
+            (pc, role, pins), e.starting = e.starting, None
+            e.reset()
+            e.pc, e.role, e.pins, e.on = pc, role, pins, True
+            ev['go'] = (e.tid, role, pins, pc)
+            self.level[0][e.tid] = self.level[1][e.tid] = 0
         i = self.now & 3
         if self.feed[i] and ev['go'] is None and not e.starting and self.level[0][i] < self.depth:
             w = self.feed[i].popleft()

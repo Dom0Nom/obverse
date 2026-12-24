@@ -1,7 +1,7 @@
 #!/bin/bash
 # Every test function in parallel, inside one 2-core, 3 GB limit.
 cd "$(dirname "$0")/.." || exit 1
-export RTL; export PYTHONPATH=. PY=${PY:-/mnt/fast/asic/venv/bin/python}
+export RTL ICARUS; export PYTHONPATH=. PY=${PY:-/mnt/fast/asic/venv/bin/python}
 if [ -z "$CAPPED" ]; then CAPPED=1 exec tools/capped "$0" "$@"; fi
 mkdir -p runs; rm -rf runs/replay runs/fail
 [ -n "$RTL" ] && { $PY tests/replay.py || exit 1; }
