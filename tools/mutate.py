@@ -10,7 +10,7 @@ import random
 import sys
 sys.path[:0] = [str(pathlib.Path(__file__).resolve().parent.parent)]
 from obverse import isa as I, sim
-from obverse.agree import WIRE, Checker, Disagreement, Unsupported
+from obverse.agree import WIRE, Disagreement, Unsupported, check
 from obverse.asm import Program, assemble
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -79,7 +79,7 @@ def main():
         words[pc] = words[pc] & ~(7 << 27) | p << 27
         prog = Program(words, good.labels, good.lines, good.signals, good.agree)
         try:
-            Checker(prog, limit=20000).run()
+            check(prog)
             verdict = 'accepted'
         except Disagreement:
             verdict = 'rejected'

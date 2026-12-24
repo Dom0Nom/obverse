@@ -1,0 +1,106 @@
+; Serial Wire Debug. Role A is the probe, B a debug port, M a sniffer.
+; Probe words: a request byte (bit 0 set) followed for writes by the low and
+; the high half of the data; a word with bit 0 clear sends a single 0. Line
+; resets and the JTAG-to-SWD code are written as such words too: eight bits
+; that are no valid request are just bits (obverse/tools.py, swd_bits).
+; The port's words: low and high half for every read; none ready means WAIT.
+; Everyone pushes 0x100|request, 0x200|ack, and after an OK: low, high,
+; 0x300 for good or 0x301 for bad parity.
+.signals clk io
+.param HALF 40
+        set t0, HALF
+        li p, 1
+idle:   set cfg, 7
+        li c, 0
+        [a] pull d
+        beat clk=a0 io=ad t0 @clk crc
+        beat clk=a1 t0 @clk
+        mov r1, d
+        andi r1, 0x80
+        b.z idle                    ; the wire is idle until a 1
+        set n, 7
+req:    beat clk=a0 io=ad t0 @clk crc
+        beat clk=a1 t0 @clk loop.2
+        mov r0, d
+        mov r1, d
+        andi r1, 0xc1
+        cmpi r1, 0x81               ; start, stop and park bits
+        b.nz idle
+        cmpi c, 0                   ; and an even number of ones
+        b.nz idle
+        beat clk=a0 io=z t0 @clk
+        set cfg, 2
+        mov r2, r0
+        andi r2, 4                  ; a read?
+        [b] li d, 1
+        [b] b.z ack
+        [b] has
+        [b] b.f ack
+        [b] li d, 2
+ack:    beat clk=a1 io=bd t0 @clk mid
+        beat clk=a0 t0 @clk
+        beat clk=a1 io=bd t0 @clk mid
+        beat clk=a0 t0 @clk
+        beat clk=a1 io=bd t0 @clk mid
+        addi r0, 0x100
+        push r0
+        mov r1, d
+        addi r1, 0x200
+        push r1
+        cmpi r1, 0x201
+        b.nz turn
+        set cfg, 15
+        li c, 0
+        cmpi r2, 0
+        b.z write
+        [b] pull d
+        set n, 16
+rlo:    beat clk=a0 t0 @clk
+        beat clk=a1 io=bd t0 @clk mid crc loop.2
+        mov r1, d
+        [b] pull d
+        set n, 16
+rhi:    beat clk=a0 t0 @clk
+        beat clk=a1 io=bd t0 @clk mid crc loop.2
+        mov r2, d
+        set f, c
+        beat clk=a0 t0 @clk
+        beat clk=a1 io=bf t0 @clk mid
+        li r3, 0x300
+        call check
+turn:   beat clk=a0 t0 @clk
+        beat clk=a1 io=z t0 @clk
+        beat clk=a0 t0 @clk
+        beat clk=a1 t0 @clk
+        b idle
+write:  beat clk=a0 t0 @clk
+        beat clk=a1 io=z t0 @clk
+        beat clk=a0 t0 @clk
+        beat clk=a1 t0 @clk
+        [a] pull d
+        set n, 16
+wlo:    beat clk=a0 io=ad t0 @clk crc
+        beat clk=a1 t0 @clk loop.2
+        mov r1, d
+        [a] pull d
+        set n, 16
+whi:    beat clk=a0 io=ad t0 @clk crc
+        beat clk=a1 t0 @clk loop.2
+        mov r2, d
+        set f, c
+        beat clk=a0 io=af t0 @clk
+        beat clk=a1 t0 @clk
+        li r3, 0x300
+        call check
+        b idle
+check:  b.f odd
+        cmpi c, 0
+        b.z good
+        b bad
+odd:    cmpi c, 1
+        b.z good
+bad:    addi r3, 1
+good:   push r1
+        push r2
+        push r3
+        ret

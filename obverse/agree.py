@@ -126,27 +126,39 @@ class World:
                 return const({'add': x + y, 'sub': x - y, 'shl': x << (y & 15), 'shr': x >> (y & 15)}[op] & 0xffff)
         return None
 
-    def canonical(self, live, coarse=False):
+    def canonical(self, live, coarse=0):
         """Renames symbols by first use so that equal situations compare equal.
         Values that can no longer reach a branch or the wire are dropped."""
         for r in self.roles:
-            keep = 0 if r.end else live[r.pc]
+            keep = 0 if r.end else live[r.role][r.pc]
             r.r = [t if keep >> k & 1 else const(0) for k, t in enumerate(r.r)]
             r.f = r.f if keep >> 8 & 1 else 0
             r.z = r.z if keep >> 9 & 1 else const(0)
             r.lr = r.lr if keep >> 10 & 1 else 0
         if coarse and not any(r.end for r in self.roles):
-            # A bit that every role holds in the same place can only ever lead
-            # them all the same way: forget its value, keep that it is common.
-            a, b, m = self.roles
+            # A bit that several roles hold in the same place can only lead them
+            # the same way: forget its value, keep that they share it.
             for k in range(8):
-                if k in (I.E, I.P) or not any(live[r.pc] >> k & 1 for r in self.roles):
+                if k in (I.E, I.P):
                     continue
-                new = self.fresh()
-                whole = a.r[k] == b.r[k] == m.r[k]      # else constants may be private counts: keep them
-                same = [x == y == z and (whole or x > 1) for x, y, z in zip(a.r[k], b.r[k], m.r[k])]
-                for r in self.roles:
-                    r.r[k] = tuple(n if s else t for n, s, t in zip(new, same, r.r[k]))
+                left = [r for r in self.roles if live[r.role][r.pc] >> k & 1]
+                while left and coarse > 1:
+                    same = [r for r in left if r.r[k] == left[0].r[k]]
+                    left = [r for r in left if r not in same]
+                    if len(same) > 1:
+                        t = self.fresh()
+                        for r in same:
+                            r.r[k] = t
+                shared = [r for r in self.roles if live[r.role][r.pc] >> k & 1]
+                if len(shared) == 3 and shared[0].r[k] == shared[1].r[k] == shared[2].r[k]:
+                    t = self.fresh()
+                    for r in shared:
+                        r.r[k] = t
+                elif len(shared) == 3:
+                    new = self.fresh()
+                    common = [x == y == z > 1 for x, y, z in zip(*(r.r[k] for r in shared))]
+                    for r in shared:
+                        r.r[k] = tuple(n if c else t for n, c, t in zip(new, common, r.r[k]))
         m = {0: 0}
         g = lambda b: b if b < 2 else m.setdefault(b & ~1, 2 * len(m)) | b & 1
         for r in self.roles:
@@ -157,28 +169,38 @@ class World:
 
 
 def liveness(words):
-    """Per pc, the values (r0-r7, f, z, lr) that may still influence a branch or
-    the wire. Load addresses do not count: a loaded word is private anyway."""
+    """Per role and pc, the values (r0-r7, f, z, lr) that may still influence a
+    branch or the wire. Load addresses do not count: a loaded word is private."""
     F, Z, LR = 1 << 8, 1 << 9, 1 << 10
     n = len(words)
     returns = [i + 1 for i, w in enumerate(words) if w >> 30 == 1 and COND[w >> 23 & 15] == 'call']
-    live = [0] * (n + 1)
+    # does the program ever switch arbitration on?
+    arb = any(w >> 30 == 0 and (ALU[w >> 22 & 31] == 'set' and w & 15 == 4 or
+                                ALU[w >> 22 & 31] == 'seti' and w >> 16 & 1 == 0 and w >> 19 & 7 == 4 and w & I.ARB)
+              for w in words if (w >> 22 & 31) < len(ALU))
+    lives = [[0] * (n + 1) for _ in range(3)]
     changed = True
     while changed:
         changed = False
-        for pc in range(n - 1, -1, -1):
-            w = words[pc]
+        for pc, role in ((pc, role) for pc in range(n - 1, -1, -1) for role in range(3)):
+            w, live = words[pc], lives[role]
             op, nxt = w >> 30, live[pc + 1]
+            if op < 2 and not w >> 27 + role & 1:
+                if nxt != live[pc]:
+                    live[pc], changed = nxt, True
+                continue
             if op == 2:
                 after = nxt | (live[max(pc - (w >> 22 & 3), 0)] if w >> 24 & 1 else 0)
+                if role == I.A and arb:         # it may lose arbitration here
+                    after |= lives[I.B][pc + 1] | (lives[I.B][max(pc - (w >> 22 & 3), 0)] if w >> 24 & 1 else 0)
                 new = after
                 for k in range(4):
-                    v = w >> 4 * k & 7
+                    v = w >> 4 * k & 7 if w >> 4 * k + 3 & 1 == role else 0
                     new |= {I.VD: 1 << I.D, I.VND: 1 << I.D, I.VF: F, I.VE: 1 << I.E}.get(v, 0)
                 if w >> 25 & 1 and after >> I.C & 1:
                     new |= 1 << I.P
             elif op == 3:
-                new = nxt | live[w & 0x3ff] | F
+                new = nxt | live[w & 0x3ff] | (F if w >> 29 & 1 == role else 0)
             elif op == 1:
                 c = COND[w >> 23 & 15]
                 always = c in ('al', 'call', 'ret') and w >> 27 & 7 == 7
@@ -192,7 +214,8 @@ def liveness(words):
                 new |= {'f': F, 'nf': F, 'z': Z, 'nz': Z}.get(c, 0)
             else:
                 name = ALU[w >> 22 & 31]
-                rd, rs = 1 << (w >> 19 & 7), 1 << (w >> 16 & 7)
+                rd_, rs_ = w >> 19 & 7, w >> 16 & 7
+                rd, rs = 1 << rd_, 1 << rs_
                 new, use, kill = nxt, 0, 0
                 if name in ('mov', 'li', 'pull', 'ld', 'not'):
                     kill, use = rd, rs if name in ('mov', 'not') else 0
@@ -207,15 +230,17 @@ def liveness(words):
                     kill = F
                 elif name == 'set':
                     new |= rs                   # may set f, cfg, role or n
+                if name in ('set', 'seti') and (w & 15 if name == 'set' else rd_ | (rs_ & 1) << 3) == 6:
+                    new |= lives[0][pc + 1] | lives[1][pc + 1] | lives[2][pc + 1]
                 if nxt & kill:
-                    new = new & ~(kill if w >> 27 & 7 == 7 else 0) | use
+                    new = new & ~kill | use
             if new != live[pc]:
                 live[pc], changed = new, True
-    return live
+    return lives
 
 
 class Checker:
-    def __init__(self, prog, entry=0, stop=(), assume=(), limit=400000, coarse=False):
+    def __init__(self, prog, entry=0, stop=(), assume=(), limit=400000, coarse=0):
         self.p, self.entry, self.stop, self.assume, self.limit = prog, entry, set(stop), dict(assume), limit
         self.states, self.coarse = 0, coarse
         self.visited = set()
@@ -575,13 +600,17 @@ def check(prog):
     a = prog.agree or {}
     if a == 'none':
         return None
-    try:
-        return Checker(prog, coarse=True, **a).run()
-    except (Disagreement, Unsupported) as first:    # may be the shortcut's fault: decide exactly
+    first = None                            # any way of looking that finds no problem is a proof
+    for coarse, limit in (2, 16000), (1, 150000), (0, 20000):
         try:
-            return Checker(prog, **dict(a, limit=20000)).run()
-        except Unsupported:
-            raise first
+            return Checker(prog, **dict(a, coarse=coarse, limit=limit)).run()
+        except Disagreement as e:
+            first = first or e
+            if coarse == 0:
+                raise
+        except Unsupported as e:
+            last = e
+    raise first or last
 
 
 def main():

@@ -1,0 +1,109 @@
+; JTAG. The program counter is the state of the TAP controller, so whoever runs
+; this is in the same state: A the debug probe, B a device, M a sniffer.
+; Probe words: 2 scan the data register, 3 scan the instruction register, each
+; followed by the number of bits and the data, 16 bits a word, first bit in bit
+; 0; 5 resets the TAP.
+; The device has a 4-bit instruction register, IDCODE (instruction 1, a data
+; word pair at ID) and BYPASS.
+; Everyone pushes TDI and TDO after each 16 bits, and at the end of a scan the
+; rest (in the top bits), then 0x8000 | instruction scan << 14 | number of bits.
+; The device itself reuses its TDO register, so its second words mean nothing.
+.signals tck tms tdi tdo
+.param HALF 88
+.param ID 0x3fc
+        set t0, HALF
+        set cfg, 15
+        [a] li r0, 6
+reset:  li r3, 1                    ; Test-Logic-Reset selects IDCODE
+        [a] set f, 1
+        [a] addi r0, 0xffff
+        [a] b.nz r1st
+        [a] set f, 0
+r1st:   call step
+        b.f reset
+idle:   [a] pull r0                 ; Run-Test/Idle, the clock rests
+        [a] set f, 1
+        call step
+        b.nf idle
+select: li r2, 0                    ; Select-DR: bit 14 of r2 tells the two columns apart
+        [a] set f, r0
+        call step
+        b.nf capture
+        li r2, 0x4000               ; Select-IR
+        [a] set f, 0
+        [a] andi r0, 4
+        [a] b.z ir
+        [a] li r0, 2
+        [a] set f, 1
+ir:     call step
+        b.f reset
+capture: li p, 8                    ; where TDI enters: a 4-bit register ...
+        [b] li e, 1
+        cmpi r2, 0
+        b.nz c1
+        li p, 1                     ; ... or the bypass bit
+        [b] li e, 0
+        cmpi r3, 1
+        b.nz c1
+        li p, 0                     ; ... or IDCODE, which is only read
+        [b] li r1, 0
+        [b] ld e, r1, ID
+c1:     [a] pull r0
+        [a] pull d
+        [a] set f, 0
+        call step
+        b.f exit1
+shift:  [a] set f, 0
+        [a] addi r0, 0xffff
+        [a] b.nz s1
+        [a] set f, 1
+s1:     beat tck=a0 tms=af tdi=ad tdo=be t0 @tck
+        beat tck=a1 t0 @tck
+        [b] b back
+s2:     addi r2, 1
+        mov r1, r2
+        andi r1, 15
+        b.z word
+s3:     b.nf shift
+        mov r1, r2                  ; the rest
+        andi r1, 15
+        b.z exit0
+        push d
+        push e
+exit0:  mov r1, r2
+        addi r1, 0x8000
+        push r1
+exit1:  [a] set f, 1
+        call step
+        b.f update
+pause:  [a] set f, 1
+        call step
+        b.nf pause
+        [a] set f, 1                ; Exit2
+        call step
+        b.nf shift
+update: mov r1, r2
+        andi r1, 0x4000
+        b.z u2
+        mov r3, d                   ; the new instruction, known to all
+        li r1, 12
+        shr r3, r1
+u2:     [a] set f, 0
+        call step
+        b.f select
+        b idle
+back:   andi e, 0x7fff              ; the device's register: TDI comes back later
+        mov r1, d
+        andi r1, 0x8000
+        b.z s2
+        or e, p
+        b s2
+word:   push d
+        push e
+        [a] pull d
+        [b] li r1, 0
+        [b] ld e, r1, ID + 1
+        b s3
+step:   beat tck=a0 tms=af tdo=z t0 @tck
+        beat tck=a1 t0 @tck
+        ret
