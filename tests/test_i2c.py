@@ -1,3 +1,4 @@
+import pytest
 from util import *
 from obverse.wire.i2c import I2cTarget, I2cBusMonitor
 
@@ -13,11 +14,15 @@ def run(bus, n, refs=()):
                     ext[k] = 0
 
 
-def test_write_three_roles():
-    a, b, m = chips(fw('i2c'), (I.A, I.B, I.M))
-    mon = I2cBusMonitor(0, 1, 'fast')
+SLOW = dict(LOW=210, HIGH=300, HOLD=90, BUF=300)
+
+
+@pytest.mark.parametrize('mode,kw', [('fast', {}), ('standard', SLOW)])
+def test_write_three_roles(mode, kw):
+    a, b, m = chips(fw('i2c', **kw), (I.A, I.B, I.M))
+    mon = I2cBusMonitor(0, 1, mode)
     tx(a, 0x1a0, 0x12, 0x34, 0x400)
-    run(Bus(a, b, m), 11250, [mon])
+    run(Bus(a, b, m), 25000, [mon])
     want = [0x1a0, 0x12, 0x34, 0x400]
     print(mon.events, mon.violations)
     assert rx(a) == want and rx(b) == want and rx(m) == want
@@ -46,10 +51,11 @@ def test_slow_target_stretches():
     assert rx(a) == [0x1a1, 0x77, 0x88, 0x400]
 
 
-def test_controller_against_model():
-    a, = chips(fw('i2c'), (I.A,))
-    t = I2cTarget(0, 1, 0x50, regs=bytes(range(16, 32)), mode='fast')
+@pytest.mark.parametrize('mode,kw', [('fast', {}), ('standard', SLOW)])
+def test_controller_against_model(mode, kw):
+    a, = chips(fw('i2c', **kw), (I.A,))
+    t = I2cTarget(0, 1, 0x50, regs=bytes(range(16, 32)), mode=mode)
     tx(a, 0x1a0, 0x03, 0x1a1, 0x200, 0x300, 0x400)
-    run(Bus(a), 25000, [t])
+    run(Bus(a), 45000, [t])
     print(t.events, t.violations)
     assert rx(a) == [0x1a0, 0x03, 0x1a1, 19, 20, 0x400] and not t.violations

@@ -83,6 +83,8 @@ class _I2cBusBase:
         self.clock_hz = clock_hz
         table = _TIMING[mode]
         self._t = {k: max(1, round(v * clock_hz)) for k, v in table.items()}
+        # f_SCL is a limit of its own: tLOW and tHIGH minima add up to less
+        self._period = round(clock_hz / {'standard': 100e3, 'fast': 400e3, 'fastplus': 1e6}[mode])
 
         self.events = []
         self.violations = []
@@ -153,6 +155,9 @@ class _I2cBusBase:
                 setup = cycle - self._last_sda_change
                 if setup < self._t['t_su_dat']:
                     self.violations.append(I2cViolation(cycle, 'data_setup', f'{setup} cycles'))
+            if self._active and self._start_cycle is not None and self._last_scl_rising is not None and \
+                    self._last_scl_rising > self._start_cycle and cycle - self._last_scl_rising < self._period:
+                self.violations.append(I2cViolation(cycle, 'scl_too_fast', f'{cycle - self._last_scl_rising} cycles'))
             self._last_scl_rising = cycle
             if self._active:
                 self._on_scl_rising(cycle, cur_sda)

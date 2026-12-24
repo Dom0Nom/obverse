@@ -3,8 +3,10 @@
 ;   0x200 read + ACK, 0x300 read + NACK, 0x400 STOP.
 ; Pushed by every listener: 0x1xx address, 0x0xx data, 0x400 STOP; +0x800 when NACKed.
 .signals scl sda
-.param LOW 50
-.param HIGH 50
+; 400 kHz; 100 kHz with LOW=210 HIGH=300 HOLD=90 BUF=300. The clock is low for
+; HOLD + LOW cycles.
+.param LOW 60
+.param HIGH 60
 .param HOLD 30
 ; free time after STOP
 .param BUF 80
