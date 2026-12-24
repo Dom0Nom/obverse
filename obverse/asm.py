@@ -1,7 +1,8 @@
 """Assembler, with the knowledge check (docs/knowledge.md).
 
-  beat scl=a1 sda=ad t1 @scl mid loop.2 crc to stuff
+  beat scl=a1 sda=ad t1 @scl mid loop.2 crc to stuff rep
   pick a sda~ | scl=0 -> label        [ab] li r0, 5        b.f label
+rep repeats the beat n times without further instructions.
 Loop counts are how many instructions to go back, this one included, minus 1.
 """
 import re
@@ -57,7 +58,9 @@ def assemble(text, **params):
             words.append(_one(s, sig, env))
         except (AsmError, KeyError, ValueError) as e:
             raise AsmError(f'line {ln}: {s}: {e!r}')
-    if agree:
+    if agree and agree[1] == 'none':        # engines that share wires but not a conversation
+        agree = 'none'
+    elif agree:
         agree = dict(entry=labels[agree[2]], stop=[labels[agree[4]]],
                      assume={k: num(v, env) for k, v in (a.split('=') for a in agree[5:])})
     return Program(words, labels, [i[0] for i in items], sig, agree)
@@ -83,7 +86,7 @@ def _one(s, sig, env):
                 t = int(w[1])
             elif w.startswith('loop.'):
                 kw['back'] = int(w[5:]) - 1
-            elif w in ('mid', 'crc', 'to', 'stuff'):
+            elif w in ('mid', 'crc', 'to', 'stuff', 'rep'):
                 kw[w] = 1
             else:
                 raise AsmError(w)

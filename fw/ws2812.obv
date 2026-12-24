@@ -1,0 +1,24 @@
+; WS2812 light strips. A bit is a pulse in three parts: high, the data, low.
+; Role A drives the strip, B listens like a strip does. Words are bytes in
+; wire order (G, R, B); 0x100 marks the last one, after which A latches.
+.signals w
+.param NS400 CLK // 2500000
+; the pause that latches, in passes of two instructions
+.param LATCH CLK // 28571
+        set t0, NS400
+        set t1, NS400
+        set t2, NS400 + 3
+        set cfg, 7 | MSB
+        beat w=a0 t2
+byte:   [a] pull d
+        [a] mov r0, d
+        set n, 8
+        beat w=a1 t0 @w
+        beat w=ad t1 mid
+        beat w=a0 t2 mid loop.3
+        [bm] push d
+        [a] andi r0, 0x100
+        [a] b.z byte
+        [a] set n, LATCH
+hold:   [a] djnz hold
+        b byte

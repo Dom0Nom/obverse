@@ -19,10 +19,14 @@ import sys
 from . import isa as I
 
 ALU, COND = list(I.ALU), list(I.COND)
-WIRE = 0x003fffff | 1 << 25 | 1 << 27 | 3 << 30       # beat bits all roles must share
+WIRE = 0x003fffff | 1 << 25 | 3 << 27 | 3 << 30       # beat bits all roles must share
 
 
 class Disagreement(Exception):
+    pass
+
+
+class Stuck(Disagreement):
     pass
 
 
@@ -57,12 +61,12 @@ class World:
 
     def __init__(self, roles):
         self.roles, self.known, self.next, self.memo, self.trace = roles, {}, 2, {}, ()
-        self.epoch, self.ended = 0, False
+        self.epoch, self.ended, self.open = 0, False, None
 
     def copy(self):
         w = World([r.copy() for r in self.roles])
         w.known, w.next, w.memo, w.trace, w.epoch = dict(self.known), self.next, dict(self.memo), self.trace, self.epoch
-        w.ended = self.ended
+        w.ended, w.open = self.ended, self.open
         return w
 
     def fresh(self, n=16):
@@ -122,7 +126,7 @@ class World:
                 return const({'add': x + y, 'sub': x - y, 'shl': x << (y & 15), 'shr': x >> (y & 15)}[op] & 0xffff)
         return None
 
-    def canonical(self, live):
+    def canonical(self, live, coarse=False):
         """Renames symbols by first use so that equal situations compare equal.
         Values that can no longer reach a branch or the wire are dropped."""
         for r in self.roles:
@@ -131,13 +135,25 @@ class World:
             r.f = r.f if keep >> 8 & 1 else 0
             r.z = r.z if keep >> 9 & 1 else const(0)
             r.lr = r.lr if keep >> 10 & 1 else 0
+        if coarse and not any(r.end for r in self.roles):
+            # A bit that every role holds in the same place can only ever lead
+            # them all the same way: forget its value, keep that it is common.
+            a, b, m = self.roles
+            for k in range(8):
+                if k in (I.E, I.P) or not any(live[r.pc] >> k & 1 for r in self.roles):
+                    continue
+                new = self.fresh()
+                whole = a.r[k] == b.r[k] == m.r[k]      # else constants may be private counts: keep them
+                same = [x == y == z and (whole or x > 1) for x, y, z in zip(a.r[k], b.r[k], m.r[k])]
+                for r in self.roles:
+                    r.r[k] = tuple(n if s else t for n, s, t in zip(new, same, r.r[k]))
         m = {0: 0}
         g = lambda b: b if b < 2 else m.setdefault(b & ~1, 2 * len(m)) | b & 1
         for r in self.roles:
             r.r = [tuple(map(g, t)) for t in r.r]
             r.f, r.z = g(r.f), tuple(map(g, r.z))
         self.next, self.memo, self.known = 2 * len(m), {}, {}
-        return (self.ended,) + tuple(r.key() for r in self.roles)
+        return (self.ended, self.open) + tuple(r.key() for r in self.roles)
 
 
 def liveness(words):
@@ -199,9 +215,9 @@ def liveness(words):
 
 
 class Checker:
-    def __init__(self, prog, entry=0, stop=(), assume=(), limit=400000):
+    def __init__(self, prog, entry=0, stop=(), assume=(), limit=400000, coarse=False):
         self.p, self.entry, self.stop, self.assume, self.limit = prog, entry, set(stop), dict(assume), limit
-        self.states = self.steps = 0
+        self.states, self.coarse = 0, coarse
         self.visited = set()
         self.live = liveness(prog.words)
 
@@ -264,10 +280,29 @@ class Checker:
             if op >= 2:
                 yield w
                 continue
-            if n > 400:
+            if n > 20000:
                 raise Disagreement(self.report(w, f'role {r.name} can compute forever without touching the wire'))
             self.visited.add((r.pc, r.role))
             todo += [(x, n + 1) for x in self.instr(w, i, word)]
+
+    @staticmethod
+    def waits(beat, word, cfg):
+        """Does this instruction need something that beat has yet to sample?"""
+        v = {beat >> 4 * k & 7 for k in range(4)}
+        data = bool(v & {I.VD, I.VND})
+        d, e = data and not beat >> 27 & 1, I.VE in v
+        f, c = I.VF in v or data and cfg & I.PAIR, d and beat >> 25 & 1
+        carries, any_ = data or e or I.VF in v, any(x >= 2 for x in v)
+        if word >> 30 == 1:
+            n = COND[word >> 23 & 15]
+            return n in ('m', 'nm') and any_ or n in ('x', 'run') and carries or n in ('f', 'nf') and f
+        n, rd, rs = ALU[word >> 22 & 31], word >> 19 & 7, word >> 16 & 7
+        used = set() if n in ('set', 'seti', 'sync', 'halt', 'nop', 'has') else {rd}
+        if n not in ('li', 'addi', 'andi', 'xori', 'cmpi', 'pull', 'push', 'seti', 'sync', 'halt', 'nop', 'has'):
+            used.add(rs)
+        sp = word & 15 if n == 'set' else rd | (rs & 1) << 3 if n == 'seti' else 7
+        return n in ('sync', 'halt') and carries or sp < 7 and carries or (sp == 8 or n == 'has') and f or \
+            d and I.D in used or e and I.E in used or c and bool(used & {I.C, I.P})
 
     def instr(self, w, i, word):
         r = w.roles[i]
@@ -275,6 +310,9 @@ class Checker:
         if not word >> 27 + r.role & 1:
             r.pc = nxt
             return [w]
+        if w.open is not None and self.waits(w.open, word, r.cfg):
+            raise Stuck(self.report(w, f'line {self.p.lines[r.pc]} waits for a beat that is sampled only when '
+                                       'the next one starts (add mid, or move it after the next beat)'))
         if word >> 30 == 1:
             c, tgt = COND[word >> 23 & 15], word & 0x3ff
             if c in ('al', 'call', 'ret'):
@@ -323,10 +361,10 @@ class Checker:
             if sp == 8:
                 r.f = v[0]
             elif sp in (4, 6, 7):
-                k = number(v)
+                k = number(v[:2] if sp == 6 else v)
                 if k is None:
                     raise Unsupported(f'line {self.p.lines[r.pc]}: cfg, role and n must be constants')
-                setattr(r, {4: 'cfg', 6: 'role', 7: 'n'}[sp], 2 if sp == 6 and k & 2 else k)
+                setattr(r, {4: 'cfg', 6: 'role', 7: 'n'}[sp], k if sp != 6 else 2 if k & 2 else k & 1)
         if res is not None:
             if name not in ('mov', 'pull', 'ld', 'swp', 'not'):
                 # a - b is zero exactly when a ^ b is
@@ -386,9 +424,26 @@ class Checker:
         word = next(iter(words.values()))
         w.trace = w.trace[-11:] + (tuple(self.p.lines[r.pc] for r in w.roles),)
         w.epoch, w.ended = w.epoch + 1, False
+        if word >> 30 == 2:
+            w.open = None if word >> 21 & 1 else word
         if word >> 30 == 3:
             return self.wire_pick(w, word)
-        if live[0].cfg & I.PAIR and any(word >> 4 * k & 7 in (I.VD, I.VND) for k in range(4)):
+        worlds, times = [w], 1
+        if word >> 28 & 1:
+            if len({r.n for r in live}) > 1 or live[0].n is None:
+                raise Disagreement(self.report(w, 'the roles repeat a beat a different number of times'))
+            times = max(live[0].n & 0xff, 1)
+        pcs = [r.pc for r in w.roles]
+        for i in range(times):
+            if i:
+                for x in worlds:
+                    for r, pc in zip(x.roles, pcs):
+                        r.pc = pc
+            worlds = [o for x in worlds for o in self.wire_once(x, word)]
+        return worlds
+
+    def wire_once(self, w, word):
+        if w.roles[0].cfg & I.PAIR and any(word >> 4 * k & 7 in (I.VD, I.VND) for k in range(4)):
             return self.wire_pair(w, word)
         return self.wire_beat(w, word)
 
@@ -500,7 +555,7 @@ class Checker:
         seen, todo = set(), [w]
         while todo:
             w = todo.pop()
-            key = w.canonical(self.live)
+            key = w.canonical(self.live, self.coarse)
             if key in seen:
                 continue
             seen.add(key)
@@ -518,7 +573,15 @@ class Checker:
 
 def check(prog):
     a = prog.agree or {}
-    return Checker(prog, **a).run()
+    if a == 'none':
+        return None
+    try:
+        return Checker(prog, coarse=True, **a).run()
+    except (Disagreement, Unsupported) as first:    # may be the shortcut's fault: decide exactly
+        try:
+            return Checker(prog, **dict(a, limit=20000)).run()
+        except Unsupported:
+            raise first
 
 
 def main():
@@ -528,6 +591,9 @@ def main():
         p = assemble(open(f).read())
         try:
             c = check(p)
+            if c is None:
+                print(f'{f}: not a conversation, nothing to agree on')
+                continue
             dead = [p.lines[pc] for pc in range(len(p.words)) if not any((pc, r) in c.visited for r in range(3))]
             print(f'{f}: all roles agree on every path ({c.states} situations)' +
                   (f'; lines not reached: {dead}' if dead else ''))

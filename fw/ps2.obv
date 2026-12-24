@@ -1,0 +1,42 @@
+; PS/2 frames from a device. Role A is the keyboard or mouse, B the computer.
+; Listeners push the byte, +0x100 for bad parity, +0x200 for a bad stop bit.
+.signals clk data
+.param US CLK // 1000000
+        set t0, 15 * US             ; data before the clock falls
+        set t1, 40 * US             ; clock low
+        set t2, 25 * US             ; clock high before the data changes
+        [a] set t3, 80 * US         ; between frames; listeners are ready early
+        [bm] set t3, 10 * US
+        set cfg, 7 | OD_clk | OD_data
+        li p, 1                     ; a one-bit CRC is the parity
+frame:  beat clk=a1 data=a1 t3 @data
+        [a] pull d
+        li c, 1
+        set n, 8
+        beat data=a0 t0 @data
+        beat clk=a0 t1 @clk
+        beat clk=a1 t2 @clk
+        beat data=ad t0 crc
+        beat clk=a0 t1 @clk
+        beat clk=a1 t2 @clk loop.3
+        mov r1, c
+        set f, r1
+        beat data=af t0
+        beat clk=a0 t1 @clk
+        beat clk=a1 t2 @clk
+        mov r0, d
+        addi r1, 1                  ; the parity bit differs from what it should be?
+        b.nf even
+        addi r1, 1
+even:   andi r1, 1
+        b.nz ok
+        addi r0, 0x100
+ok:     nop
+        beat data=a1 t0
+        beat clk=a0 t1 @clk
+        beat clk=a1 t2 @clk mid
+        b.m bad
+        b out
+bad:    addi r0, 0x200
+out:    [bm] push r0
+        b frame

@@ -58,6 +58,7 @@ module obv_engine (
   reg         cur_mid, cur_crc, cur_stf;
   reg  [15:0] cnt, mcnt;
   reg         sampled, armed, waiting, early;
+  reg  [7:0]  rep;                // further repeats of the queued beat
   reg  [2:0]  acnt;
   reg         lvl, last;
   reg  [3:0]  run;
@@ -162,14 +163,14 @@ module obv_engine (
       a = nxt[4*j +: 4];
       if (a != 4'd0) begin
         oe_n[j] = mine(a, role_s);
-        flip_n[j] = mine(a, role_s) && c_halves && (a[2:0] == VD || a[2:0] == VND);
+        flip_n[j] = mine(a, role_s) && c_halves && a[2] && a[2:0] != VF;
         if (mine(a, role_s)) case (a[2:0])
           V0: out_n[j] = 1'b0;
           V1: out_n[j] = 1'b1;
           VD: out_n[j] = (d_wire && !d_low) ^ c_halves;
           VND: out_n[j] = (!d_wire && !d_low) ^ c_halves;
           VF: out_n[j] = f_s;
-          default: out_n[j] = e_head;
+          default: out_n[j] = e_head ^ c_halves;
         endcase
       end
     end
@@ -313,7 +314,7 @@ module obv_engine (
       t0 <= 0; t1 <= 0; t2 <= 0; t3 <= 0; cfg <= 0; n <= 0; f <= 0; m <= 0; x <= 0; z <= 0; late <= 0; mem2 <= 0;
       cur_v <= 0; nxt_v <= 0; nxt <= 0; cur_act <= 0; cur_t <= 0; cur_mid <= 0; cur_crc <= 0; cur_stf <= 0;
       cnt <= 0; mcnt <= 0; acnt <= 0; sampled <= 1; armed <= 0; waiting <= 0; early <= 0;
-      lvl <= 1; run <= 0; last <= 0; out <= 0; oe <= 0; flip <= 0; hold <= 0; snap <= 0;
+      lvl <= 1; run <= 0; last <= 0; out <= 0; oe <= 0; flip <= 0; rep <= 0; hold <= 0; snap <= 0;
       if (!rst_n) begin sin <= 4'hF; sprev <= 4'hF; end
     end else begin
       // ---- beat unit
@@ -336,7 +337,8 @@ module obv_engine (
       if (do_arm || enter_wait) begin armed <= 1; waiting <= 1; end
       if (enter_wait || (!nxt_v && over && !mid_open)) waiting <= 1;
       if (start) begin
-        cur_v <= 1; nxt_v <= 0;
+        cur_v <= 1; nxt_v <= rep != 8'd0;
+        if (rep != 8'd0) rep <= rep - 8'd1;
         cur_act <= nxt[15:0]; cur_t <= nxt[17:16]; cur_mid <= nxt[21]; cur_crc <= nxt[25]; cur_stf <= nxt[27];
         sampled <= !nxt_parts; armed <= 0; waiting <= 0; early <= 0;
       end
@@ -352,6 +354,7 @@ module obv_engine (
         pc <= pc_n;
         if (is_beat) begin
           nxt <= ir; nxt_v <= 1;
+          rep <= (ir[28] && n[7:0] != 8'd0) ? n[7:0] - 8'd1 : 8'd0;
           if (ir[24]) n <= n - 16'd1;
         end
       end

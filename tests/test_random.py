@@ -20,7 +20,7 @@ def word(r, n):
             pace = r.randrange(4)
             acts[pace] = r.choice([2, 3, 10, 11])
         return I.beat(acts, r.randrange(4), pace, r.random() < .4, r.choice([None, None, 0, 1, 2]),
-                      r.random() < .4, pace is not None and r.random() < .8, r.random() < .2)
+                      r.random() < .4, pace is not None and r.random() < .8, r.random() < .2, r.random() < .15)
     if k < .43:
         return I.pick(r.randrange(2), r.randrange(4), r.randrange(3), r.randrange(4), r.randrange(3), tgt())
     if k < .60:

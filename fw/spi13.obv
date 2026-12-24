@@ -1,0 +1,45 @@
+; SPI modes 1 and 3 (data moves on the leading edge), full duplex.
+; Words and roles as in spi.obv.
+.signals sck mosi miso cs
+.param HALF 24
+; the clock's resting level: 0 is mode 1, 1 is mode 3
+.param IDLE 0
+        set t0, HALF
+        set cfg, 7 | MSB
+        [b] pull r2
+        [b] pull r3
+idle:   beat sck=a{IDLE} cs=a1 miso=z t0
+        [a] pull d
+        [a] mov r1, d
+        [b] mov e, r2
+        set n, 8
+        beat cs=a0 t0 @cs
+bits:   beat sck=a{1-IDLE} mosi=ad miso=be t0 @sck
+trail:  beat sck=a{IDLE} t0 @sck loop.2
+        [a] b actl
+        mov r0, d
+        mov r1, e
+        [b] mov e, r3
+        set n, 8
+        pick a sck={1-IDLE} | cs=1 -> more
+        push r0
+        [m] push r1
+        [b] mov r2, r3
+        [b] pull r3
+        b idle
+more:   beat sck=a{1-IDLE} mosi=ad miso=be t0 @sck
+        push r0
+        [m] push r1
+        [b] mov r2, r3
+        [b] pull r3
+        b trail
+actl:   push e
+        andi r1, 0x100
+        set f, 0
+        b.nz last
+        set f, 1
+        pull d
+        mov r1, d
+last:   set n, 8
+        pick a sck={1-IDLE} | cs=1 -> bits
+        b idle

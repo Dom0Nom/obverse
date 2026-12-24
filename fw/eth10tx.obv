@@ -1,0 +1,35 @@
+; 10BASE-T transmitter. Two engines run this program: role A drives TD+ and
+; role B TD-, which sends the same words inverted and starts on A's edge.
+; d and e take turns: one is loaded while the other is on the wire.
+; Start both with pins[7:0] = {TD-, TD+}. Then push to B and after that to A
+; how many pairs of 16-bit words to send from BUF on (first bit in bit 0):
+; preamble, frame, FCS. A link pulse goes out first and brings them in step.
+.agree none
+.signals tp tn
+.param BUF 0x200
+.param BIT CLK // 10000000
+        set t0, BIT
+        set t1, 2 * BIT
+        set t2, 60 * BIT
+        set cfg, 15 | HALVES
+        beat tp=a0 tn=b0 t2
+frame:  pull r1
+        set n, 16
+        li r2, BUF
+        ld d, r2, 0
+        [b] not d, d
+        beat tp=a1 tn=b0 t1 @tp
+        beat tp=a0 tn=b0 t2
+pair:   beat tp=ad tn=bd t0 rep
+        ld e, r2, 1                 ; waits until the last e bit has left
+        [b] not e, e
+        beat tp=ae tn=be t0 rep
+        addi r2, 2
+        ld d, r2, 0                 ; and here until the last d bit has
+        [b] not d, d
+        addi r1, 0xffff
+        b.nz pair
+        beat tp=a1 tn=b0 t1         ; end of frame: high for 400 ns
+        beat tp=a1 tn=b0 t1
+        beat tp=a0 tn=b0 t2
+        b frame

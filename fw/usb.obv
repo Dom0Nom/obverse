@@ -144,7 +144,10 @@ e2:     cmp c, r2
 good:   [bm] push r0
         cmpi r1, 1
         b.nz notok
-        mov r1, e                   ; a token: is it for this device?
+        mov r1, e
+        andi r1, 16
+        b.nz host                   ; only the host sends tokens
+        mov r1, e                   ; is it for this device?
         andi r1, 1
         b.z other
         li r1, 0
@@ -171,7 +174,8 @@ gone:   [bm] li r0, 0x4002
         b host
 
 ; the device's turn to send
-turn:   mov r1, e
+turn:   andi e, 3
+        mov r1, e
         xori r1, 1
         addi e, 16
         set role, r1

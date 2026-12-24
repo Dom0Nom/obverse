@@ -10,7 +10,7 @@ BIN = pathlib.Path(os.environ.get('OSS', '/mnt/fast/asic/oss-cad-suite/bin'))
 FIELDS = [('pc', 10), ('on', 1), ('role', 2), ('cfg', 16), ('n', 16), ('f', 1), ('m', 1), ('x', 1), ('z', 1),
           ('late', 1), ('mem2', 1), ('nxt_v', 1), ('cur_v', 1), ('cnt', 16), ('mcnt', 16), ('sampled', 1),
           ('armed', 1), ('acnt', 3), ('waiting', 1), ('early', 1), ('lvl', 1), ('run', 4), ('last', 1), ('out', 4),
-          ('oe', 4), ('flip', 4), ('hold', 1), ('sin', 4), ('snap', 4)] + [(f'r{i}', 16) for i in range(8)]
+          ('oe', 4), ('flip', 4), ('rep', 8), ('hold', 1), ('sin', 4), ('snap', 4)] + [(f'r{i}', 16) for i in range(8)]
 WIDTH = sum(b for _, b in FIELDS)
 
 

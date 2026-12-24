@@ -1,0 +1,78 @@
+; 1-Wire: conversations with a DS18B20 thermometer. Role A is the bus master,
+; B the thermometer, M a sniffer. Each conversation starts with a reset.
+; Master words: 0x33 (read ROM), or 0xcc and then a function: 0xbe (read the
+; scratchpad), 0x4e and three bytes (write it), 0x44 (convert).
+; The thermometer's 8 ROM bytes and 9 scratchpad bytes are data words at DATA.
+; Everyone pushes commands and bytes; 0x100 good CRC, 0x101 bad CRC, 0x200 nobody answered.
+.signals dq
+.param DATA 0x3e0
+.param US CLK // 1000000
+        set t0, 6 * US
+        [a] set t1, 54 * US         ; a slot is at least 60 us long for the master,
+        [bm] set t1, 35 * US        ; the others are ready again well before
+        set cfg, 7 | OD_dq
+        li p, 0x8c
+        beat dq=a1 t1
+reset:  [a] pull r0
+        set t2, 480 * US
+        beat dq=a0 t2 @dq
+        beat dq=z t0
+        set t3, 24 * US
+        beat dq=z t3
+        set t2, 120 * US
+        beat dq=b0 t2 mid           ; present
+        set t3, 330 * US
+        beat dq=z t3
+        b.m nobody
+        set t2, 16 * US
+        [a] set t3, 40 * US
+        [bm] set t3, 6 * US
+        [a] mov d, r0
+        call send
+        li r2, DATA
+        li r3, 8
+        cmpi r1, 0x33
+        b.z read
+        cmpi r1, 0xcc
+        b.nz reset
+        [a] pull d
+        call send
+        li r2, DATA + 8
+        li r3, 9
+        cmpi r1, 0xbe
+        b.z read
+        cmpi r1, 0x4e
+        b.nz reset
+        li r3, 3
+write:  [a] pull d
+        call send
+        addi r3, 0xffff
+        b.nz write
+        b reset
+read:   li c, 0
+rbyte:  [b] ld d, r2, 0
+        set n, 8
+        beat dq=a0 t0 @dq
+        beat dq=bd t2 mid crc
+        beat dq=z t3
+        beat dq=a1 t0 @dq loop.4    ; let go, and wait until everyone has
+        push d
+        addi r2, 1
+        addi r3, 0xffff
+        b.nz rbyte
+        li r0, 0x100
+        cmpi c, 0
+        b.z sum
+        addi r0, 1
+sum:    push r0
+        b reset
+nobody: li r0, 0x200
+        push r0
+        b reset
+send:   set n, 8
+        beat dq=a0 t0 @dq
+        beat dq=ad t1 mid
+        beat dq=a1 t0 @dq loop.3
+        mov r1, d
+        push r1
+        ret

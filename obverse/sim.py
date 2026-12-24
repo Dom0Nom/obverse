@@ -14,7 +14,7 @@ from . import isa as I
 LAT = 5         # decision -> output flop -> pad flop -> 2 sync flops -> pin select flop
 ALU_NAMES, COND_NAMES = list(I.ALU), list(I.COND)
 STATE = ('pc lr on cfg pins role n f m x z late cur nxt cnt mcnt sampled armed acnt waiting early '
-         'lvl run last out oe flip hold sin sprev snap mem2').split()
+         'lvl run last out oe flip rep hold sin sprev snap mem2').split()
 
 
 class Engine:
@@ -35,6 +35,7 @@ class Engine:
         self.sampled, self.armed, self.waiting, self.early = True, False, False, False
         self.lvl, self.run, self.last = 1, 0, 0
         self.out = self.oe = self.flip = self.hold = self.snap = 0
+        self.rep = 0                # further repeats of the queued beat
         self.mem2 = False           # second slot of a memory instruction
         self.post, self.starting = [], None
 
@@ -75,7 +76,7 @@ class Engine:
             if self.mine(act):
                 self.out = self.out & ~(1 << k) | self.value(act, w >> 27 & 1) << k
                 self.oe |= 1 << k
-                if act & 7 in (I.VD, I.VND) and self.cfg & I.HALVES:
+                if act & 7 in (I.VD, I.VND, I.VE) and self.cfg & I.HALVES:
                     self.out ^= 1 << k
                     self.flip |= 1 << k
             else:
@@ -143,7 +144,11 @@ class Engine:
     def start(self, seen):
         """Begin the queued beat. seen: its first edge was just observed, so it
         began LAT cycles ago; otherwise it begins now."""
-        self.cur, self.nxt = self.nxt, None
+        self.cur = self.nxt
+        if self.rep:
+            self.rep -= 1
+        else:
+            self.nxt = None
         dur = self.t[self.cur >> 16 & 3]
         self.cnt = max(dur - 1 - (LAT if seen else 0), 0)
         self.mcnt = max((dur >> 1) - 1, 0) if seen else (dur >> 1) + LAT - 1
@@ -251,6 +256,7 @@ class Engine:
             if self.nxt is not None:
                 return
             post.append(('nxt', w))
+            post.append(('rep', max((self.n & 0xff) - 1, 0) if w >> 28 & 1 else 0))
             if w >> 24 & 1:
                 post.append(('n', self.n - 1 & 0xffff))
                 if self.n != 1:
