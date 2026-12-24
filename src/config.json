@@ -47,13 +47,13 @@
   "//": "Macro views straight from the PDK (sg13cmos5l_sram is a link to sg13g2_sram).",
   "//": "The instance sits at the bottom left, flipped (FS) so that its pins (on its bottom edge) face up",
   "//": "towards the logic. x = 3.36 puts the macro's power columns right under the PDN stripes (defined by FP_PDN_* below).",
+  "//": "The LEF is IHP's without 32 Metal4 blockages where its GDS has no metal: tools/memory_outline.py.",
   "MACROS": {
     "RM_IHPSG13_1P_1024x32_c2_bm_bist": {
       "instances": {
         "sram": { "location": [3.36, 3.78], "orientation": "FS" }
       },
       "gds": ["pdk_dir::libs.ref/sg13cmos5l_sram/gds/RM_IHPSG13_1P_1024x32_c2_bm_bist.gds"],
-      "//": "IHP's LEF without 32 Metal4 blockages where its GDS has no metal, see tools/memory_outline.py.",
       "lef": ["dir::../macro/RM_IHPSG13_1P_1024x32_c2_bm_bist.lef"],
       "lib": {
         "*_typ_*": ["pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_1024x32_c2_bm_bist_typ_1p20V_25C.lib"],
