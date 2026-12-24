@@ -26,6 +26,10 @@ class Program:
         self.words, self.labels, self.lines, self.signals = words, labels, lines, signals
         self.agree = agree          # how to check it (obverse/agree.py)
 
+    def at(self, base):
+        """The words for loading at another address (jump targets move along)."""
+        return [w + base if w >> 30 in (1, 3) else w for w in self.words]
+
 
 def assemble(text, **params):
     env = {k: getattr(I, k) for k in ('MSB', 'NRZI', 'STRETCH', 'ARB', 'RESYNC', 'RUNANY', 'PAIR', 'HALVES')}

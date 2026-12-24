@@ -7,6 +7,7 @@ from cocotb.triggers import ClockCycles
 from obverse import isa as I
 from obverse.asm import assemble
 from obverse.host import Host
+from obverse.tools import jtag_results, jtag_scan, swd_bits, swd_request
 
 FW = pathlib.Path(__file__).resolve().parent.parent / 'fw'
 
@@ -88,8 +89,7 @@ async def test_two_protocols_at_once(dut):
     spi, uart = fw('spi'), fw('uart', BIT=60)
     await h.load(spi.words)
     n = len(spi.words)
-    moved = [w & ~0x3ff | (w & 0x3ff) + n if w >> 30 in (1, 3) else w for w in uart.words]
-    await h.load(moved, n)
+    await h.load(uart.at(n), n)
     await h.start(1, I.B)
     await h.send(1, [0x81, 0x7e, 0, 0])
     await h.start(3, I.B, 0x7654, n)
@@ -122,3 +122,45 @@ async def test_no_word_is_lost_between_reads(dut):
     assert got == want
     s = await h.status()
     assert not s['engines'][1]['late'] and not s['fight']
+
+
+@cocotb.test()
+async def test_debug_ports_and_a_phy(dut):
+    """An SWD probe and its target beside an Ethernet station and a PHY; then
+    a JTAG probe and its target beside an I2S source and a receiver."""
+    h = await boot(dut)
+    swd, mdio = fw('swd'), fw('mdio')
+    n = len(swd.words)
+    await h.load(swd.words)
+    await h.load(mdio.at(n), n)
+    await h.load([0] * 2 + [0x2000], 0x3e0)
+    r, w = swd_request(0, 1, 0), swd_request(1, 0, 4)
+    for e, role, pins, pc in ((1, I.B, 0x3210, 0), (3, I.B, 0x7654, n), (0, I.A, 0x3210, 0), (2, I.A, 0x7654, n)):
+        await h.start(e, role, pins, pc)
+    await h.send(1, [0x1477, 0x2ba0])
+    await h.send(2, [0x508e, 0x9140, 0x608a, 0x610a])      # write register 3, read 2, read an absent PHY
+    await h.send(0, [*swd_bits([1] * 8 + [0]), r, w, 0xbeef, 0xdead])
+    got = await collect(h, (0, 1), 10)
+    want = [0x100 | r, 0x201, 0x1477, 0x2ba0, 0x300, 0x100 | w, 0x201, 0xbeef, 0xdead, 0x300]
+    assert got == {0: want, 1: want}, got
+    eth = (await collect(h, (2,), 6))[2]
+    assert eth == [0x1423, 0x9140, 0x1822, 0x2000, 0x9842, 0xffff], eth
+    assert await h.read(1, 0x3e3) == [0x9140]
+    assert not (await h.status())['fight']
+
+    await h.stop()
+    jtag, snd = fw('jtag'), fw('i2s')
+    n = len(jtag.words)
+    await h.load(jtag.words)
+    await h.load(snd.at(n), n)
+    await h.load([0x1041, 0x0643], 0x3fc)
+    for e, role, pins, pc in ((1, I.B, 0x3210, 0), (3, I.B, 0x7654, n), (0, I.A, 0x3210, 0), (2, I.A, 0x7654, n)):
+        await h.start(e, role, pins, pc)
+    sound = [0x8001, 0x7ffe, 0x1234, 0xffff, 0x0000, 0xa5a5, 0, 0]
+    await h.send(2, sound)
+    await h.send(0, jtag_scan(0, 0x12345678, 32) + jtag_scan(1, 0xf, 4))
+    got = await collect(h, (0,), 8)
+    assert jtag_results(got[0]) == [(0, 32, 0x12345678, 0x06431041), (1, 4, 0xf, 1)], got
+    got = await collect(h, (3,), 6)
+    assert got[3][:6] == sound[:6], got
+    assert not (await h.status())['fight']

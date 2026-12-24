@@ -15,6 +15,7 @@ class Host:
         return [int.from_bytes(r[4 + 4 * i:8 + 4 * i], 'big') for i in range(n)]
 
     async def start(self, engine, role, pins=0x3210, pc=0):
+        """Starting empties both queues of the engine: send its words afterwards."""
         await self.xfer(bytes([3, role << 6 | engine]) + pins.to_bytes(2, 'big') + pc.to_bytes(2, 'big'))
 
     async def stop(self, mask=15):
