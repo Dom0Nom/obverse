@@ -52,7 +52,7 @@ module obv_core (
     if (!rst_n) begin slot <= 0; s1 <= 16'hFFFF; s2 <= 16'hFFFF; end
     else begin
       slot <= slot + 2'd1;
-      s1 <= {wires[15:12], pad_v[11:8], wires[7:0]};
+      s1 <= {wires[15:12], pad_v[11:8] | ~pad_oe[11:8], wires[7:0]};
       s2 <= s1;
     end
   wire _unused = &{wires[11:8], 1'b0};

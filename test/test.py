@@ -1,0 +1,104 @@
+"""Pin-level tests: everything goes through the host port and the pads, so the
+same file runs on the RTL and on the routed netlist."""
+import pathlib
+import cocotb
+from cocotb.clock import Clock
+from cocotb.triggers import ClockCycles
+from obverse import isa as I
+from obverse.asm import assemble
+from obverse.host import Host
+
+FW = pathlib.Path(__file__).resolve().parent.parent / 'fw'
+
+
+def fw(name, **kw):
+    return assemble((FW / f'{name}.obv').read_text(), **kw)
+
+
+async def boot(dut):
+    cocotb.start_soon(Clock(dut.clk, 20832, unit='ps').start())
+    dut.ena.value, dut.ui_in.value, dut.ext_v.value, dut.ext_oe.value, dut.rst_n.value = 1, 0x80, 0, 0, 0
+    await ClockCycles(dut.clk, 10)
+    dut.rst_n.value = 1
+    await ClockCycles(dut.clk, 6)
+
+    async def xfer(data, half=6):
+        out = []
+        dut.ui_in.value = 0x00
+        await ClockCycles(dut.clk, half)
+        for byte in data:
+            v = 0
+            for k in range(8):
+                bit = byte >> 7 - k & 1
+                dut.ui_in.value = bit << 6
+                await ClockCycles(dut.clk, half)
+                b = dut.uo_out.value[3]
+                v = v << 1 | (int(b) if b.is_resolvable else 0)
+                dut.ui_in.value = bit << 6 | 0x20
+                await ClockCycles(dut.clk, half)
+            out.append(v)
+        dut.ui_in.value = 0x00
+        await ClockCycles(dut.clk, half)
+        dut.ui_in.value = 0x80
+        await ClockCycles(dut.clk, half)
+        return bytes(out)
+    return Host(xfer)
+
+
+async def collect(host, engines, n, tries=60):
+    got = {e: [] for e in engines}
+    for _ in range(tries):
+        for e in engines:
+            got[e] += await host.take(e)
+        if all(len(g) >= n for g in got.values()):
+            break
+    return got
+
+
+@cocotb.test()
+async def test_memory_and_status(dut):
+    h = await boot(dut)
+    words = [0xdeadbeef, 0x00000000, 0xffffffff, 0x12345678]
+    await h.load(words, 0x3fc)
+    assert await h.read(4, 0x3fc) == words
+    s = await h.status()
+    assert not any(e['on'] for e in s['engines']) and not s['overrun'] and not s['fight']
+
+
+@cocotb.test()
+async def test_chip_talks_to_itself(dut):
+    """Three engines, one program, one pair of wires: controller, target, sniffer."""
+    h = await boot(dut)
+    await h.load(fw('i2c').words)
+    for e, role in ((1, I.B), (2, I.M), (0, I.A)):
+        await h.start(e, role)
+    await h.send(1, [0x5a, 0xc3])
+    await h.send(0, [0x1a1, 0x200, 0x300, 0x400])
+    got = await collect(h, (0, 1, 2), 4)
+    dut._log.info(str(got))
+    assert got == {e: [0x1a1, 0x5a, 0xc3, 0x400] for e in (0, 1, 2)}
+    s = await h.status()
+    assert not s['fight'] and not s['overrun']
+
+
+@cocotb.test()
+async def test_two_protocols_at_once(dut):
+    """UART on pin 4 beside SPI on pins 0-3, both ends of each on this chip."""
+    h = await boot(dut)
+    spi, uart = fw('spi'), fw('uart', BIT=60)
+    await h.load(spi.words)
+    n = len(spi.words)
+    moved = [w & ~0x3ff | (w & 0x3ff) + n if w >> 30 in (1, 3) else w for w in uart.words]
+    await h.load(moved, n)
+    await h.start(1, I.B)
+    await h.send(1, [0x81, 0x7e, 0, 0])
+    await h.start(3, I.B, 0x7654, n)
+    await h.start(0, I.A)
+    await h.start(2, I.A, 0x7654, n)
+    await h.send(2, [0x55, 0x99, 0x0f])
+    await h.send(0, [0x3c, 0x1a5])
+    got = await collect(h, (0, 1), 2)
+    ser = await collect(h, (3,), 3)
+    dut._log.info(f'{got} {ser}')
+    assert got[0][:2] == [0x81, 0x7e] and got[1][:2] == [0x3c, 0xa5]
+    assert ser[3] == [0x55, 0x99, 0x0f]

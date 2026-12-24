@@ -1,0 +1,44 @@
+# Tiny Tapeout project information
+project:
+  title:        "Obverse: one program for both ends of the wire"
+  author:       "Dom0Nom"
+  discord:      ""
+  description:  "Protocol processor whose programs describe the wire; a role register makes the chip either side, or the sniffer"
+  language:     "Verilog"
+  clock_hz:     48000000
+  tiles: "8x4"
+  top_module:  "tt_um_dom0nom_obverse"
+  source_files:
+    - "project.v"
+    - "obv_core.v"
+    - "obv_engine.v"
+    - "obv_host.v"
+    - "sram_bb.v"
+
+pinout:
+  ui[0]: "P12: protocol input"
+  ui[1]: "P13: protocol input"
+  ui[2]: "P14: protocol input"
+  ui[3]: "P15: protocol input"
+  ui[4]: ""
+  ui[5]: "HSCK: host SPI clock"
+  ui[6]: "HMOSI: host SPI data in"
+  ui[7]: "HCS_N: host SPI chip select"
+  uo[0]: "P8: protocol output"
+  uo[1]: "P9: protocol output"
+  uo[2]: "P10: protocol output"
+  uo[3]: "HMISO: host SPI data out"
+  uo[4]: "RX_READY: a word is waiting for the host"
+  uo[5]: "FAULT: an engine has a sticky flag set"
+  uo[6]: "RUNNING: an engine is running"
+  uo[7]: "P11: protocol output"
+  uio[0]: "P0: protocol pin"
+  uio[1]: "P1: protocol pin"
+  uio[2]: "P2: protocol pin"
+  uio[3]: "P3: protocol pin"
+  uio[4]: "P4: protocol pin"
+  uio[5]: "P5: protocol pin"
+  uio[6]: "P6: protocol pin"
+  uio[7]: "P7: protocol pin"
+
+yaml_version: 6

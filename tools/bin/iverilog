@@ -1,0 +1,2 @@
+#!/bin/bash
+exec "${OSS_ROOT:-/mnt/fast/asic/oss-cad-suite}/bin/iverilog" "$@"

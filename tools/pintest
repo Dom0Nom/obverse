@@ -1,0 +1,6 @@
+#!/bin/bash
+# Pin-level tests of the whole chip (test/), inside the resource limit.
+cd "$(dirname "$0")/../test" || exit 1
+if [ -z "$CAPPED" ]; then CAPPED=1 exec ../tools/capped ../tools/pintest "$@"; fi
+. ${VENV:-/mnt/fast/asic/simvenv}/bin/activate; PATH=$PWD/../tools/bin:$PATH
+make "$@" 2>&1 | grep -E 'INFO|ERROR|Error|error|assert|PASS|FAIL' | cut -c1-240 | tail -${LINES_MAX:-40}

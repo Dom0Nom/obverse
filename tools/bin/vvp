@@ -1,0 +1,9 @@
+#!/bin/bash
+# The suite's vvp on the system C library, so that it can load cocotb's Python.
+# Only the simulator's own libraries come from the suite.
+O=${OSS_ROOT:-/mnt/fast/asic/oss-cad-suite}; L=$(cd "$(dirname "$0")/../.." && pwd)/runs/lib
+if [ ! -e "$L/libvvp.so.1" ]; then
+  mkdir -p "$L"; ln -sf "$O/lib/libvvp.so.1" "$L/"
+  for l in $(LD_LIBRARY_PATH=$L ldd "$O/libexec/vvp" | awk '/not found/{print $1}'); do ln -sf "$O/lib/$l" "$L/"; done
+fi
+LD_LIBRARY_PATH=$L exec "$O/libexec/vvp" -M "$O/lib/ivl" "$@"

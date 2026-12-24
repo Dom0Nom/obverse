@@ -372,7 +372,7 @@ class Chip:
             e.sprev = e.sin
             e.sin = sum((self.s2 >> (pn >> 4 * k & 15) & 1) << k for k in range(4))
         self.s2 = self.s1
-        self.s1 = wires & 0xf0ff | (self.pad_v & 0x0f00)
+        self.s1 = wires & 0xf0ff | (self.pad_v | ~self.pad_oe) & 0x0f00
         self.pad_v, self.pad_oe = hi & ~lo, hi | lo
         self.fight |= bool(hi & lo)
         self.host(wires)

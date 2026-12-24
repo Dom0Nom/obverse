@@ -1,8 +1,22 @@
 #!/bin/bash
-# Mapped area and a pre-layout timing estimate. Usage: tools/synth [top]
+# Mapped area, latch check and pre-layout slow-corner timing (buffered and sized,
+# no wires). Usage: [STA=1] tools/synth [top]
 cd "$(dirname "$0")/.." || exit 1
 if [ -z "$CAPPED" ]; then CAPPED=1 LIMIT=600 exec tools/capped "$0" "$@"; fi
 P=/mnt/fast/asic/pdk/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lib; T=${1:-obv_core}
-L=$(ls $P/*typ_1p20V_25C.lib); mkdir -p runs
-/mnt/fast/asic/oss-cad-suite/bin/yosys -q -l runs/synth_$T.log -p "read_verilog -Isrc src/*.v; synth -flatten -top $T; dfflibmap -liberty $L; abc -liberty $L -D ${PS:-20000}; opt_clean -purge; tee -o runs/area_$T.txt stat -liberty $L; write_verilog -noattr runs/$T.nl.v" 2>&1 | tail -5
-grep -E 'Chip area|cells|dfrbp|sequential' runs/area_$T.txt; grep -E 'latch|conflict' -i runs/synth_$T.log | grep -vi 'no latch' | head -5
+L=$P/sg13cmos5l_stdcell_slow_1p08V_125C.lib; mkdir -p runs/sta
+printf 'set_driving_cell sg13cmos5l_buf_2\nset_load 15.0\n' > runs/sta/abc.constr
+/mnt/fast/asic/oss-cad-suite/bin/yosys -q -l runs/synth_$T.log -p "read_verilog src/*.v; synth -flatten -top $T; dfflibmap -liberty $L; abc -liberty $L -constr runs/sta/abc.constr -D ${PS:-16000}; opt_clean -purge; tee -o runs/area_$T.txt stat -liberty $L; write_verilog -noattr runs/sta/$T.nl.v" 2>&1 | tail -5
+grep -E 'Chip area|cells|dfrbp' runs/area_$T.txt; grep -iE 'latch inferred|conflicting|multiple driv' runs/synth_$T.log | head -5
+[ -z "$STA" ] && exit 0
+cp $L runs/sta/slow.lib
+cat > runs/sta/t.tcl <<T
+read_liberty /w/slow.lib
+read_verilog /w/$T.nl.v
+link_design $T
+create_clock -period ${NS:-20.833} [get_ports clk]
+set_input_delay 0 -clock clk [all_inputs -no_clocks]
+report_worst_slack -max
+report_checks -path_delay max -from [all_registers -clock_pins] -format full -digits 2 -group_path_count ${N:-1} -unique_paths_to_endpoint
+T
+docker run --rm --memory 3g --memory-swap 3g --cpus 2 --network none -v $PWD/runs/sta:/w ghcr.io/librelane/librelane:3.1.0.dev3 sta -exit /w/t.tcl 2>&1 | grep -vE '^(OpenSTA|License|This is|under|This prog|$)'
