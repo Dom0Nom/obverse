@@ -1,0 +1,4 @@
+#!/bin/bash
+# Run a command with hard limits so it cannot disturb the machine.
+exec systemd-run --user --scope --quiet -p MemoryMax=3G -p MemorySwapMax=0 -p CPUQuota=200% -p TasksMax=200 \
+  nice -n 19 timeout "${LIMIT:-300}" "$@"

@@ -1,0 +1,104 @@
+; I2C. A is the controller, B the target at ADDR, M the sniffer.
+; Controller words: 0x1xx START + address byte xx, 0x0xx write xx,
+;   0x200 read + ACK, 0x300 read + NACK, 0x400 STOP.
+; Pushed by every listener: 0x1xx address, 0x0xx data, 0x400 STOP; +0x800 when NACKed.
+.signals scl sda
+.param LOW 40
+.param HIGH 40
+.param HOLD 24
+; free time after STOP
+.param BUF 64
+.param ADDR 0x50
+        set t0, LOW
+        set t1, HIGH
+        set t2, HOLD
+        set t3, BUF
+        set cfg, 7 | MSB | STRETCH | OD_scl | OD_sda
+        beat scl=a1 sda=a1 t0
+idle:   [a] pull r0
+        [a] mov d, r0
+        beat scl=a1 sda=a0 t1 @sda  ; START
+addr:   set n, 8
+abit:   beat scl=a0 t2 @scl
+        beat sda=ad t0
+        beat scl=a1 t1 @scl loop.3
+        mov r1, d                   ; every party now holds the address byte
+        andi r1, 0xfe
+        [b] set f, 0
+        cmpi r1, ADDR << 1
+        b.z ours
+        [b] set f, 1
+ours:   beat scl=a0 t2 @scl
+        beat sda=bf t0
+        beat scl=a1 t1 @scl
+        mov r0, d
+        addi r0, 0x100
+        b.nf aok
+        addi r0, 0x800
+aok:    push r0
+        b.f close                   ; NACK: everyone sees it, everyone leaves
+        mov r1, d
+        andi r1, 1
+        b.nz reads
+; ---- controller writes
+write:  [a] pull r0
+        [a] mov d, r0
+        [a] set f, 0
+        [a] andi r0, 0x500
+        [a] b.z w1
+        [a] set f, 1
+        [a] mov r3, d
+        [a] andi r0, 0x100
+        [a] li d, 0
+        [a] b.z w1
+        [a] li d, 0xff
+w1:     beat scl=a0 t2 @scl
+        beat sda=ad t0
+        beat scl=a1 t1 @scl
+        pick a sda~ | scl=0 -> turn
+        set n, 7
+wbit:   beat scl=a0 t2 @scl
+        beat sda=ad t0
+        beat scl=a1 t1 @scl loop.3
+        push d
+        [b] set f, 0
+        beat scl=a0 t2 @scl
+        beat sda=bf t0
+        beat scl=a1 t1 @scl
+        b.nf write
+close:  [a] pull r0                 ; must be STOP or START
+        [a] mov r3, r0
+        [a] andi r0, 0x100
+        [a] li d, 0
+        [a] b.z c1
+        [a] li d, 0xff
+c1:     [a] set f, 1
+        beat scl=a0 t2 @scl
+        beat sda=ad t0
+        beat scl=a1 t1 @scl
+turn:   andi d, 1                   ; the bit just seen: 0 STOP, 1 repeated START
+        b.nz again
+        beat sda=a1 t3 @sda
+        li r0, 0x400
+        push r0
+        b idle
+again:  [a] mov d, r3
+        beat sda=a0 t1 @sda
+        b addr
+; ---- controller reads
+reads:  [a] pull r0
+        [b] pull d
+        set n, 8
+rbit:   beat scl=a0 t2 @scl
+        beat sda=bd t0
+        beat scl=a1 t1 @scl loop.3
+        push d
+        [a] andi r0, 0x100
+        [a] set f, 0
+        [a] b.z rack
+        [a] set f, 1
+rack:   beat scl=a0 t2 @scl
+        beat sda=af t0
+        beat scl=a1 t1 @scl
+        b.f close
+        b reads

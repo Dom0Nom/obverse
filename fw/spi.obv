@@ -1,0 +1,50 @@
+; SPI mode 0, full duplex. A is the controller, B the target, M the sniffer.
+; Controller words: bit 8 marks the last byte of a transaction.
+; The target holds two answers ready (r2 now, r3 next) and keeps an unused
+; one for the next transaction, so it needs four instructions between bytes.
+.signals sck mosi miso cs
+.param HALF 24
+        set t0, HALF
+        set cfg, 7 | MSB
+        [b] pull r2
+        [b] pull r3
+idle:   beat sck=a0 cs=a1 miso=z t0
+        [a] pull d
+        [a] mov r1, d
+        [b] mov e, r2
+        set n, 7
+        beat cs=a0 mosi=ad miso=be t0 @cs
+        beat sck=a1 t0 @sck
+bits:   beat sck=a0 mosi=ad miso=be t0 @sck
+        beat sck=a1 t0 @sck loop.2
+        [a] b actl
+        mov r0, d                   ; what the target sent us is still on e
+        mov r1, e
+        [b] mov e, r3
+        set n, 7
+        beat sck=a0 mosi=ad miso=be t0 @sck
+        pick a sck=1 | cs=1 -> more
+        push r0
+        [m] push r1
+        [b] mov r2, r3
+        [b] pull r3
+        b idle
+more:   beat sck=a1 t0 @sck
+        push r0
+        [m] push r1
+        [b] mov r2, r3
+        [b] pull r3
+        b bits
+actl:   push e
+        andi r1, 0x100
+        set f, 0
+        b.nz last
+        set f, 1
+        pull d
+        mov r1, d
+last:   set n, 7
+        beat sck=a0 mosi=ad miso=be t0 @sck
+        pick a sck=1 | cs=1 -> amore
+        b idle
+amore:  beat sck=a1 t0 @sck
+        b bits

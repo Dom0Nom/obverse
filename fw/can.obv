@@ -1,0 +1,129 @@
+; CAN 2.0A node. Everyone runs this program. A node that has a frame becomes
+; role A at SOF; if it loses arbitration the hardware makes it role B in the
+; middle of the bit and it receives the winning frame with the same code.
+; Host words, sending:   id<<5|rtr<<4 (bits 15..2: id, rtr, ide, r0), dlc<<12, then data<<8 ...
+; Host words, receiving: 0x8000|header14, dlc, data..., then 0x4000 good / 0x4001 bad CRC.
+; A sent and acknowledged frame reports 0x5000. A lost or unacknowledged one is sent again.
+.signals can
+.param BIT 192
+.param BUF 0x3e0
+        set t0, BIT
+        set cfg, 15 | MSB | RUNANY | RESYNC | ARB | OD_can
+        li p, 0x8b32                ; x^15 polynomial 0x4599, left aligned
+        li r3, 0                    ; words of the waiting frame still to load, 0 none, 0xff ready
+        set role, 1
+        beat can=a1 t0 mid
+idle:   set role, 1
+        li c, 0
+        pick a can=0 | can=1 -> sof ; someone else has started
+        cmpi r3, 0xff
+        b.nz load
+        set role, 0
+sof:    beat can=a0 t0 @can mid     ; SOF
+        [a] li r2, BUF
+        [a] ld d, r2, 0
+        set n, 14
+        call bits                   ; id, rtr, ide, r0: arbitration happens here
+        mov r0, d
+        mov r1, d
+        andi r0, 0x3fff
+        xori r0, 0x8000
+        [b] push r0
+        [a] ld d, r2, 1
+        set n, 4
+        call bits
+        mov r0, d
+        andi r0, 15
+        [b] push r0
+        andi r1, 4                  ; a remote frame has a length but no data
+        b.nz crc
+        mov r1, r0
+        cmpi r1, 0
+        b.z crc
+data:   [a] ld d, r2, 2
+        [a] addi r2, 1
+        set n, 8
+        call bits
+        mov r0, d
+        andi r0, 0xff
+        [b] push r0
+        addi r1, 0xffff
+        b.nz data
+crc:    mov r1, c
+        mov d, c
+        set n, 15
+        call bits
+        beat can=a1 t0 mid          ; CRC delimiter
+        mov r0, d
+        add r0, r0
+        cmp r0, r1
+        set f, 1
+        b.nz ack
+        set f, 0
+ack:    li r1, 0x4001
+        b.f ack1
+        li r1, 0x4000
+ack1:   beat can=bf t0 mid          ; ACK slot: any listener with a good CRC
+        beat can=a1 t0 mid
+        set n, 10
+        beat can=a1 t0 mid loop.1   ; ACK delimiter, EOF, intermission
+        [b] push r1
+        [a] b.f idle                ; nobody acknowledged: try again
+        [a] li r0, 0x5000
+        [a] push r0
+        [a] li r3, 0
+        b idle
+
+; send or receive n bits with stuffing; every party runs this in step
+bits:   beat can=ad t0 mid crc
+        b.run 5, stuff
+        djnz bits
+        ret
+stuff:  mov r0, d
+        xori r0, 1
+        set f, r0
+        beat can=af t0 mid
+        b.run 6, error
+        djnz bits
+        ret
+error:  li r0, 0x4002               ; stuff error: report it and wait for the bus to go idle
+        push r0
+wait:   set n, 11
+w1:     beat can=a1 t0 mid
+        b.m wait
+        djnz w1
+        b idle
+
+; take one word of a frame from the host per pass, so the bus is watched meanwhile
+load:   cmpi r3, 0
+        b.nz more
+        has
+        b.nf idle
+        li r2, BUF
+        pull r0
+        st r0, r2, 0
+        li r3, 0x80
+        b idle
+more:   has
+        b.nf idle
+        pull r0
+        cmpi r3, 0x80
+        b.nz body
+        st r0, r2, 1
+        li r1, 12
+        shr r0, r1
+        li r3, 0xff
+        ld r1, r2, 0
+        andi r1, 0x10
+        b.nz idle                   ; remote frame: length without data
+        cmpi r0, 0
+        b.z idle
+        mov r3, r0
+        addi r2, 2
+        b idle
+body:   st r0, r2, 0
+        addi r2, 1
+        addi r3, 0xffff
+        b.nz idle
+        li r3, 0xff
+        b idle

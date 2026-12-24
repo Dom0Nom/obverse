@@ -1,0 +1,17 @@
+; UART 8N1. Role A talks, role B listens, role M listens too.
+.signals tx
+.param BIT 417
+        set t0, BIT
+        set cfg, 7                  ; 8 bits, LSB first
+        beat tx=a1 t0               ; idle
+next:   [a] pull d
+        set n, 8
+        beat tx=a0 t0 @tx mid       ; start bit: made by A, awaited by B
+        beat tx=ad t0 mid loop.1    ; data
+        beat tx=a1 t0 mid           ; stop bit: made by A, checked by B
+        b.m bad
+        [bm] push d
+        b next
+bad:    [bm] li r0, 0xE000          ; framing error
+        [bm] push r0
+        b next
