@@ -1,0 +1,509 @@
+"""Agreement checker: do all roles of a program always say the same thing?
+
+Runs the program as A, B and M side by side on symbolic data. Between two wire
+instructions each role computes alone. At every wire instruction all three must
+have arrived at the same one, for every value either side could hold. Otherwise
+one party would be sending while the other expects something else.
+
+A register is sixteen bit terms: 0, 1 or a symbol. A bit that crosses the wire
+gives its symbol to everyone who sampled it, and that is the only way a private
+value becomes common. Branching on a symbol splits the search and substitutes
+the learned value everywhere, so a role that has not seen the symbol cannot
+follow and the disagreement is found.
+
+What this does not cover: whether every role is ready in time, and wires that
+are damaged on the way (docs/verification.md).
+"""
+import sys
+from . import isa as I
+
+ALU, COND = list(I.ALU), list(I.COND)
+WIRE = 0x003fffff | 1 << 25 | 3 << 30       # beat bits all roles must share
+
+
+class Disagreement(Exception):
+    pass
+
+
+class Unsupported(Exception):
+    pass
+
+
+def const(v):
+    return tuple(v >> i & 1 for i in range(16))
+
+
+def number(t):
+    return sum(b << i for i, b in enumerate(t)) if all(b < 2 for b in t) else None
+
+
+class Role:
+    __slots__ = 'name pc lr role r n f z cfg end'.split()
+
+    def key(self):
+        return self.pc, self.lr, self.role, tuple(self.r), self.n, self.f, self.z, self.cfg, self.end
+
+    def copy(self):
+        o = Role()
+        for k in self.__slots__:
+            setattr(o, k, getattr(self, k))
+        o.r = list(self.r)
+        return o
+
+
+class World:
+    """One path: the three roles plus what has been learned on it."""
+
+    def __init__(self, roles):
+        self.roles, self.known, self.next, self.memo, self.trace = roles, {}, 2, {}, ()
+        self.epoch = 0
+
+    def copy(self):
+        w = World([r.copy() for r in self.roles])
+        w.known, w.next, w.memo, w.trace, w.epoch = dict(self.known), self.next, dict(self.memo), self.trace, self.epoch
+        return w
+
+    def fresh(self, n=16):
+        self.next += n
+        return tuple(range(self.next - n, self.next))
+
+    def opaque(self, *key):
+        if key not in self.memo:
+            self.memo[key] = self.fresh()
+        return self.memo[key]
+
+    def subst(self, m):
+        """Learns bit values. Results computed earlier from those bits are
+        re-evaluated, so roles that compute before and after still agree."""
+        while m:
+            def g(t):
+                return m.get(t, t) if isinstance(t, int) and not isinstance(t, bool) else \
+                    tuple(map(g, t)) if isinstance(t, tuple) else t
+            for r in self.roles:
+                r.r, r.f, r.z = [g(t) for t in r.r], g(r.f), g(r.z)
+            self.known = {k if k[0] != 'z' else ('z', g(k[1])): v for k, v in self.known.items()}
+            old, self.memo, more = self.memo, {}, {}
+            for (op, *args), res in old.items():
+                args, res = [x if op == 'crc' and i == 3 else g(x) for i, x in enumerate(args)], g(res)
+                val = self.fold(op, args)
+                if val is None and (op, *args) in self.memo:
+                    val = self.memo[(op, *args)]
+                if val is None:
+                    self.memo[(op, *args)] = res
+                    continue
+                for x, y in zip(res, val):
+                    if x != y:
+                        x, y = max(x, y), min(x, y)
+                        if x > 1:
+                            more[x] = more.get(y, y)
+            m = more
+
+    @staticmethod
+    def fold(op, args):
+        if op == 'not':
+            return (1 - args[0],) if args[0] < 2 else None
+        if op in ('and', 'or', 'xor'):
+            x, y = sorted(args)
+            if y < 2:
+                return ({'and': x & y, 'or': x | y, 'xor': x ^ y}[op],)
+            if x < 2 and (op, x) in (('and', 1), ('or', 0), ('xor', 0)):
+                return (y,)
+            if x < 2 and op != 'xor':
+                return (x,)
+            return (0 if op == 'xor' else x,) if x == y else None
+        if op in ('add', 'sub', 'shl', 'shr'):
+            x, y = number(args[0]), number(args[1])
+            if x is not None and y is not None:
+                return const({'add': x + y, 'sub': x - y, 'shl': x << (y & 15), 'shr': x >> (y & 15)}[op] & 0xffff)
+        return None
+
+    def canonical(self, live):
+        """Renames symbols by first use so that equal situations compare equal.
+        Values that can no longer reach a branch or the wire are dropped."""
+        for r in self.roles:
+            keep = 0 if r.end else live[r.pc]
+            r.r = [t if keep >> k & 1 else const(0) for k, t in enumerate(r.r)]
+            r.f = r.f if keep >> 8 & 1 else 0
+            r.z = r.z if keep >> 9 & 1 else const(0)
+            r.lr = r.lr if keep >> 10 & 1 else 0
+        m = {0: 0, 1: 1}
+        g = lambda b: m.setdefault(b, len(m))
+        for r in self.roles:
+            r.r = [tuple(map(g, t)) for t in r.r]
+            r.f, r.z = g(r.f), tuple(map(g, r.z))
+        self.next, self.memo, self.known = len(m), {}, {}
+        return tuple(r.key() for r in self.roles)
+
+
+def liveness(words):
+    """Per pc, the values (r0-r7, f, z, lr) that may still influence a branch or
+    the wire. Load addresses do not count: a loaded word is private anyway."""
+    F, Z, LR = 1 << 8, 1 << 9, 1 << 10
+    n = len(words)
+    returns = [i + 1 for i, w in enumerate(words) if w >> 30 == 1 and COND[w >> 23 & 15] == 'call']
+    live = [0] * (n + 1)
+    changed = True
+    while changed:
+        changed = False
+        for pc in range(n - 1, -1, -1):
+            w = words[pc]
+            op, nxt = w >> 30, live[pc + 1]
+            if op == 2:
+                after = nxt | (live[max(pc - (w >> 22 & 3), 0)] if w >> 24 & 1 else 0)
+                new = after
+                for k in range(4):
+                    v = w >> 4 * k & 7
+                    new |= {I.VD: 1 << I.D, I.VND: 1 << I.D, I.VF: F, I.VE: 1 << I.E}.get(v, 0)
+                if w >> 25 & 1 and after >> I.C & 1:
+                    new |= 1 << I.P
+            elif op == 3:
+                new = nxt | live[w & 0x3ff] | F
+            elif op == 1:
+                c = COND[w >> 23 & 15]
+                always = c in ('al', 'call', 'ret') and w >> 27 & 7 == 7
+                new = 0 if always else nxt
+                if c == 'ret':
+                    for r in returns:
+                        new |= live[r]
+                    new |= LR
+                else:
+                    new |= live[w & 0x3ff] & ~(LR if c == 'call' else 0)
+                new |= {'f': F, 'nf': F, 'z': Z, 'nz': Z}.get(c, 0)
+            else:
+                name = ALU[w >> 22 & 31]
+                rd, rs = 1 << (w >> 19 & 7), 1 << (w >> 16 & 7)
+                new, use, kill = nxt, 0, 0
+                if name in ('mov', 'li', 'pull', 'ld'):
+                    kill, use = rd, rs if name == 'mov' else 0
+                elif name in ('add', 'sub', 'and', 'or', 'xor', 'shl', 'shr', 'addi', 'andi', 'xori'):
+                    kill, use = rd | Z, rd | (0 if name.endswith('i') else rs)
+                elif name in ('cmp', 'cmpi'):
+                    kill, use = Z, rd | (rs if name == 'cmp' else 0)
+                elif name == 'has' or name == 'seti' and w >> 16 & 1 and w >> 19 & 7 == 0:
+                    kill = F
+                elif name == 'set':
+                    new |= rs                   # may set f, cfg, role or n
+                if nxt & kill:
+                    new = new & ~(kill if w >> 27 & 7 == 7 else 0) | use
+            if new != live[pc]:
+                live[pc], changed = new, True
+    return live
+
+
+class Checker:
+    def __init__(self, prog, entry=0, stop=(), assume=(), limit=400000):
+        self.p, self.entry, self.stop, self.assume, self.limit = prog, entry, set(stop), dict(assume), limit
+        self.states = self.steps = 0
+        self.visited = set()
+        self.live = liveness(prog.words)
+
+    # ---- solo execution
+    def split(self, w, i, cond):
+        """cond: a bit term, ('z', bits) or any shared key. Yields (world, truth)."""
+        if isinstance(cond, int):
+            if cond < 2:
+                yield w, bool(cond)
+                return
+            for v in (0, 1):
+                o = w.copy()
+                o.subst({cond: v})
+                yield o, bool(v)
+            return
+        if cond[0] == 'z':
+            bits = cond[1]
+            if 1 in bits:
+                yield w, False
+                return
+            sy = sorted({b for b in bits if b > 1})
+            if not sy:
+                yield w, True
+                return
+            if cond in w.known:
+                yield w, w.known[cond]
+                return
+            o = w.copy()
+            o.subst({b: 0 for b in sy})
+            yield o, True
+            o = w.copy()
+            o.subst({sy[0]: 1}) if len(sy) == 1 else o.known.__setitem__(cond, False)
+            yield o, False
+            return
+        if cond in w.known:
+            yield w, w.known[cond]
+            return
+        for v in (False, True):
+            o = w.copy()
+            o.known[cond] = v
+            yield o, v
+
+    def solo(self, w, i):
+        """Runs role i to its next wire instruction; yields worlds."""
+        todo = [(w, 0)]
+        while todo:
+            w, n = todo.pop()
+            r = w.roles[i]
+            if r.end or (r.pc in self.stop and n):
+                r.end = True
+                yield w
+                continue
+            if r.pc >= len(self.p.words):
+                raise Unsupported(f'role {r.name} runs past the end of the program')
+            word = self.p.words[r.pc]
+            op = word >> 30
+            if op >= 2:
+                yield w
+                continue
+            if n > 400:
+                raise Disagreement(self.report(w, f'role {r.name} can compute forever without touching the wire'))
+            self.visited.add((r.pc, r.role))
+            todo += [(x, n + 1) for x in self.instr(w, i, word)]
+
+    def instr(self, w, i, word):
+        r = w.roles[i]
+        nxt = r.pc + 1
+        if not word >> 27 + r.role & 1:
+            r.pc = nxt
+            return [w]
+        if word >> 30 == 1:
+            c, tgt = COND[word >> 23 & 15], word & 0x3ff
+            if c in ('al', 'call', 'ret'):
+                if c == 'call':
+                    r.lr = nxt
+                r.pc = r.lr if c == 'ret' else tgt
+                return [w]
+            if c == 'djnz':
+                if r.n is None:
+                    raise Unsupported('djnz with a count that is not constant')
+                r.n = r.n - 1 & 0xffff
+                r.pc = tgt if r.n else nxt
+                return [w]
+            neg = c in ('nf', 'nm', 'nz')
+            cond = {'f': r.f, 'z': ('z', r.z), 'm': ('m', w.epoch), 'x': ('x', w.epoch, i),
+                    'run': ('run', w.epoch, word >> 16 & 15)}[c[1:] if neg else c]
+            out = []
+            for o, v in self.split(w, i, cond):
+                o.roles[i].pc = tgt if v != neg else nxt
+                out.append(o)
+            return out
+        name = ALU[word >> 22 & 31]
+        rd, rs, imm = word >> 19 & 7, word >> 16 & 7, word & 0xffff
+        a, b = r.r[rd], r.r[rs]
+        if name in ('li', 'addi', 'andi', 'xori', 'cmpi'):
+            b, name = const(imm), {'li': 'mov', 'addi': 'add', 'andi': 'and', 'xori': 'xor', 'cmpi': 'cmp'}[name]
+        res = None
+        if name == 'mov':
+            res = b
+        elif name in ('and', 'or', 'xor'):
+            res = tuple(self.bit(w, name, x, y) for x, y in zip(a, b))
+        elif name in ('add', 'sub', 'cmp', 'shl', 'shr'):
+            res = self.arith(w, name, a, b)
+        elif name in ('pull', 'ld'):
+            res = w.fresh()                 # only this role knows it
+        elif name == 'has':
+            r.f = w.fresh(1)[0]
+        elif name == 'halt':
+            r.end = True
+        elif name in ('set', 'seti'):
+            sp, v = (imm, b) if name == 'set' else (rd | (rs & 1) << 3, const(imm))
+            if sp == 8:
+                r.f = v[0]
+            elif sp in (4, 6, 7):
+                k = number(v)
+                if k is None:
+                    raise Unsupported(f'line {self.p.lines[r.pc]}: cfg, role and n must be constants')
+                setattr(r, {4: 'cfg', 6: 'role', 7: 'n'}[sp], k)
+        if res is not None:
+            if name not in ('mov', 'pull', 'ld'):
+                r.z = res
+            if name != 'cmp':
+                r.r[rd] = res
+        r.pc = nxt
+        return [w]
+
+    def bit(self, w, op, x, y):
+        if x > 1 and y <= 1:
+            x, y = y, x
+        if x <= 1 and y <= 1:
+            return {'and': x & y, 'or': x | y, 'xor': x ^ y}[op]
+        if x <= 1:
+            if op == 'xor':
+                return y if not x else w.opaque('not', y)[0]
+            return {('and', 0): 0, ('and', 1): y, ('or', 0): y, ('or', 1): 1}[op, x]
+        if x == y:
+            return 0 if op == 'xor' else x
+        return w.opaque(op, min(x, y), max(x, y))[0]
+
+    def arith(self, w, op, a, b):
+        x, y = number(a), number(b)
+        if op in ('shl', 'shr') and y is not None:
+            k = y & 15
+            return ((0,) * k + a)[:16] if op == 'shl' else a[k:] + (0,) * k
+        if x is not None and y is not None:
+            return const({'add': x + y, 'sub': x - y, 'cmp': x - y, 'shl': x << (y & 15), 'shr': x >> (y & 15)}[op] & 0xffff)
+        if op == 'add':
+            if a == b:
+                return (0,) + a[:15]
+            if 0 in (x, y):
+                return b if x == 0 else a
+            if all(p == 0 or q == 0 for p, q in zip(a, b)):
+                return tuple(p or q for p, q in zip(a, b))
+        if op in ('sub', 'cmp') and a == b:
+            return const(0)
+        if op == 'cmp':
+            op = 'sub'
+        return w.opaque(op, *(sorted((a, b)) if op == 'add' else (a, b)))
+
+    # ---- the wire
+    def wire(self, w):
+        live = [r for r in w.roles if not r.end]
+        words = {r.pc: self.p.words[r.pc] for r in live}
+        if len(live) < 3 and live:
+            who = ', '.join(r.name for r in w.roles if r.end)
+            raise Disagreement(self.report(w, f'role {who} has finished while the others go on'))
+        same = {v & WIRE if v >> 30 == 2 else v & 0xffe00000 for v in words.values()}
+        if len(same) > 1:
+            raise Disagreement(self.report(w, 'the roles expect different things on the wire'))
+        for r in live:
+            self.visited.add((r.pc, r.role))
+        word = next(iter(words.values()))
+        w.trace = w.trace[-11:] + (tuple(self.p.lines[r.pc] for r in w.roles),)
+        w.epoch += 1
+        if word >> 30 == 3:
+            return self.wire_pick(w, word)
+        return self.wire_beat(w, word)
+
+    def wire_pick(self, w, word):
+        own = [r for r in w.roles if r.role == word >> 29 & 1]
+        cond = own[0].f if own else ('pick', w.epoch)
+        out = []
+        for o, v in self.split(w, 0, cond):
+            for r in o.roles:
+                r.pc = self.p.words[r.pc] & 0x3ff if v else r.pc + 1
+            out.append(o)
+        return out
+
+    def wire_beat(self, w, word):
+        acts = [word >> 4 * k & 15 for k in range(4)]
+        sent, contest = {}, None
+        for k, a in reversed(list(enumerate(acts))):
+            v = a & 7
+            if v < I.VD:
+                continue
+            what = {I.VD: 'd', I.VND: 'd', I.VF: 'f', I.VE: 'e'}[v]
+            own = [r for r in w.roles if r.role == a >> 3]
+            if not own:                     # some other node on the bus
+                sent[what] = w.fresh(1)[0]
+            elif what == 'f':
+                sent[what] = own[0].f
+            else:
+                o = own[0]
+                sent[what] = o.r[I.D if what == 'd' else I.E][o.cfg & 15 if o.cfg & I.MSB else 0]
+                if o.cfg & I.ARB:
+                    contest = o.name
+        for r in w.roles:
+            if 'd' in sent:
+                d, b = r.r[I.D], sent['d']
+                r.r[I.D] = self.shift(d, b, r.cfg)
+                if word >> 25 & 1:
+                    r.r[I.C] = w.opaque('crc', r.r[I.C], r.r[I.P], b, r.cfg & I.MSB)
+            if 'e' in sent:
+                r.r[I.E] = self.shift(r.r[I.E], sent['e'], r.cfg)
+            if 'f' in sent:
+                r.f = sent['f']
+            wd = self.p.words[r.pc]
+            back = False
+            if wd >> 24 & 1:
+                if r.n is None:
+                    raise Unsupported('loop with a count that is not constant')
+                r.n = r.n - 1 & 0xffff
+                back = r.n != 0
+            r.pc = r.pc - (wd >> 22 & 3) if back else r.pc + 1
+        out = [w]
+        if contest is not None and sent['d'] != 0:
+            # a sent 1 may be beaten by another node: everyone then holds a 0
+            o = w.copy()
+            loser = next(r for r in o.roles if r.name == contest)
+            loser.role = I.B
+            for r in o.roles:
+                top = r.cfg & 15
+                d = list(r.r[I.D])
+                d[0 if r.cfg & I.MSB else top] = 0
+                r.r[I.D] = tuple(d)
+            out.append(o)
+        return out
+
+    @staticmethod
+    def shift(t, b, cfg):
+        n = (cfg & 15) + 1
+        t = t[:n]
+        return ((b,) + t[:n - 1] if cfg & I.MSB else t[1:] + (b,)) + (0,) * (16 - n)
+
+    # ---- search
+    def report(self, w, text):
+        L = self.p.lines
+        at = ', '.join(f'{r.name} ' + ('finished' if r.end else f'at line {L[r.pc]}') for r in w.roles)
+        path = ' '.join(str(t[0]) if len(set(t)) == 1 else '/'.join(map(str, t)) for t in w.trace)
+        return f'{text}: {at}\n  last wire instructions (line): {path}'
+
+    def run(self):
+        roles = []
+        for i, nm in enumerate('ABM'):
+            r = Role()
+            r.name, r.pc, r.lr, r.role, r.n, r.f, r.cfg, r.end = nm, self.entry, 0, i, 0, 0, 0, False
+            r.r, r.z = [const(0)] * 8, const(1)
+            roles.append(r)
+        w = World(roles)
+        if self.entry:                      # keep the constants the start-up code sets
+            for r in roles:
+                r.pc, r.role = 0, I.B
+            w = next(self.solo(w, 0))
+            for i in (1, 2):
+                w = next(self.solo(w, i))
+            for i, r in enumerate(w.roles):
+                r.pc, r.role, r.end = self.entry, i, False
+                r.r = [w.fresh() if k not in (I.P,) else t for k, t in enumerate(r.r)]
+                r.f = w.fresh(1)[0]
+                for reg, v in self.assume.items():
+                    r.r[I.REGS[reg]] = const(v)
+        seen, todo = set(), [w]
+        while todo:
+            w = todo.pop()
+            key = w.canonical(self.live)
+            if key in seen:
+                continue
+            seen.add(key)
+            self.states = len(seen)
+            if self.states > self.limit:
+                raise Unsupported(f'more than {self.limit} states')
+            group = [w]
+            for i in range(3):
+                group = [o for g in group for o in self.solo(g, i)]
+            for g in group:
+                if not all(r.end for r in g.roles):
+                    todo += self.wire(g)
+        return self
+
+
+def check(prog):
+    a = prog.agree or {}
+    return Checker(prog, **a).run()
+
+
+def main():
+    from .asm import assemble
+    bad = 0
+    for f in sys.argv[1:]:
+        p = assemble(open(f).read())
+        try:
+            c = check(p)
+            dead = [p.lines[pc] for pc in range(len(p.words)) if not any((pc, r) in c.visited for r in range(3))]
+            print(f'{f}: all roles agree on every path ({c.states} situations)' +
+                  (f'; lines not reached: {dead}' if dead else ''))
+        except (Disagreement, Unsupported) as e:
+            bad = 1
+            print(f'{f}: {type(e).__name__}: {e}')
+    sys.exit(bad)
+
+
+if __name__ == '__main__':
+    main()

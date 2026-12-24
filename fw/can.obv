@@ -5,6 +5,7 @@
 ; Host words, receiving: 0x8000|header14, dlc, data..., then 0x4000 good / 0x4001 bad CRC.
 ; A sent and acknowledged frame reports 0x5000. A lost or unacknowledged one is sent again.
 .signals can
+.agree from sof until idle c=0
 .param BIT 192
 .param BUF 0x3e0
         set t0, BIT

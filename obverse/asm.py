@@ -20,13 +20,14 @@ def num(s, env):
 
 
 class Program:
-    def __init__(self, words, labels, lines, signals):
+    def __init__(self, words, labels, lines, signals, agree=None):
         self.words, self.labels, self.lines, self.signals = words, labels, lines, signals
+        self.agree = agree          # how to check it (obverse/agree.py)
 
 
 def assemble(text, **params):
     env = {k: getattr(I, k) for k in ('MSB', 'NRZI', 'STRETCH', 'ARB', 'RESYNC', 'RUNANY')}
-    sig, labels, items = {}, {}, []
+    sig, labels, items, agree = {}, {}, [], None
     for ln, raw in enumerate(text.splitlines(), 1):
         s = raw.split(';')[0].strip()
         if not s:
@@ -34,6 +35,8 @@ def assemble(text, **params):
         if s.startswith('.signals'):
             sig = {n: i for i, n in enumerate(s.split()[1:])}
             env.update({'OD_' + n: 1 << (10 + i) for n, i in sig.items()})
+        elif s.startswith('.agree'):        # .agree from <label> until <label> [reg=value]
+            agree = s.split()
         elif s.startswith('.param'):
             _, n, v = s.split(None, 2)
             env[n] = params[n] if n in params else num(v, env)
@@ -52,7 +55,10 @@ def assemble(text, **params):
             words.append(_one(s, sig, env))
         except (AsmError, KeyError, ValueError) as e:
             raise AsmError(f'line {ln}: {s}: {e!r}')
-    return Program(words, labels, [i[0] for i in items], sig)
+    if agree:
+        agree = dict(entry=labels[agree[2]], stop=[labels[agree[4]]],
+                     assume={k: num(v, env) for k, v in (a.split('=') for a in agree[5:])})
+    return Program(words, labels, [i[0] for i in items], sig, agree)
 
 
 def _one(s, sig, env):
