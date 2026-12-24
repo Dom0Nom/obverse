@@ -1,0 +1,31 @@
+; DMX512 (ANSI E1.11). Role A is the console, B a fixture, M a tester.
+; Words: 0x100 starts a packet (break), then the start code and the levels.
+; A break is a byte of zeros whose stop bit is low, so one program line says
+; both "this is a byte" and "this is a break".
+.signals tx
+.param BIT (CLK // 250000)
+        set t0, BIT
+        [a] set t1, 16 * BIT        ; break: 26 bits, 104 us
+        [bm] set t1, 11 * BIT       ; 88 us is enough for a listener
+        set t2, 4 * BIT             ; mark after break, 16 us
+        set cfg, 7
+        beat tx=a1 t0
+next:   [a] pull d
+        [a] mov r1, d
+        [a] set f, 1
+        [a] andi r1, 0x100
+        [a] b.z go
+        [a] set f, 0
+go:     set n, 8
+        beat tx=a0 t0 @tx mid
+        beat tx=ad t0 mid loop.1
+        beat tx=af t0 mid
+        b.nf break
+        beat tx=a1 t0               ; the second stop bit
+        [bm] push d
+        b next
+break:  beat tx=a0 t1
+        beat tx=a1 t2 @tx
+        [bm] li r0, 0x100
+        [bm] push r0
+        b next

@@ -1,0 +1,72 @@
+; MDIO, IEEE 802.3 clause 22. Role A is the station (MAC), B a PHY, M a sniffer.
+; Station words: 0x6000 | phy << 7 | reg << 2 | 2 reads; 0x5000 | ... | 2
+; writes and is followed by the data. These are the first 16 bits of the frame.
+; The PHY role changes its data on the falling clock edge, half a period before
+; it is taken (the standard asks for 300 ns after the rising one).
+; The PHY keeps its 32 registers in memory at REGS and needs no host.
+; A and M push the frame's 13 bits after the first (+0x8000 if no PHY answered
+; a read), then the data.
+.signals mdc mdio
+.param HALF 40
+.param PHY 1
+.param REGS 0x3e0
+        set t0, HALF
+frame:  set cfg, 15 | MSB | OD_mdio
+        [a] pull d
+        [a] add d, d                ; the leading 0 ends the preamble
+        [a] li r2, 32
+        set f, 1
+pre:    beat mdc=a0 mdio=af t0 @mdc
+        beat mdc=a1 t0 @mdc
+        b.nf start
+        [a] addi r2, 0xffff
+        [a] b.nz pre
+        [a] set f, 0
+        b pre
+start:  set n, 13
+        beat mdc=a0 mdio=ad t0 @mdc
+        beat mdc=a1 t0 @mdc loop.2
+        mov r0, d
+        andi r0, 0x1fff
+        mov r1, r0
+        andi r1, 0x800
+        b.z write
+        beat mdc=a0 mdio=z t0 @mdc
+        [b] mov r3, r0
+        [b] andi r3, 31
+        [b] ld d, r3, REGS
+        beat mdc=a1 t0 @mdc
+        [b] mov r3, r0
+        [b] andi r3, 0x3e0
+        [b] cmpi r3, PHY << 5
+        [b] set f, 0
+        [b] b.z mine
+        [b] set f, 1
+        [b] li d, 0xffff            ; not for us: leave the wire alone
+mine:   beat mdc=a0 mdio=bf t0 @mdc
+        beat mdc=a1 t0 @mdc
+        b.nf data
+        addi r0, 0x8000
+data:   set n, 16
+        beat mdc=a0 mdio=bd t0 @mdc
+        beat mdc=a1 t0 @mdc loop.2
+        b done
+write:  beat mdc=a0 mdio=a1 t0 @mdc
+        [a] pull d
+        beat mdc=a1 t0 @mdc
+        set n, 16
+        beat mdc=a0 mdio=a0 t0 @mdc
+        beat mdc=a1 t0 @mdc
+        beat mdc=a0 mdio=ad t0 @mdc
+        beat mdc=a1 t0 @mdc loop.2
+        [b] mov r3, r0
+        [b] andi r3, 0x3e0
+        [b] cmpi r3, PHY << 5
+        [b] b.nz done
+        [b] mov r3, r0
+        [b] andi r3, 31
+        [b] st d, r3, REGS
+done:   beat mdio=z t0
+        [am] push r0
+        [am] push d
+        b frame

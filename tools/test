@@ -1,10 +1,12 @@
 #!/bin/bash
-# Every test function in parallel, inside one 2-core, 3 GB limit.
+# Every test function in parallel, inside one 2-core, 3 GB limit. Runs do not
+# share scratch files, so several may be going at once (split CPU between them).
 cd "$(dirname "$0")/.." || exit 1
 export RTL ICARUS; export PYTHONPATH=. PY=${PY:-/mnt/fast/asic/venv/bin/python}
 if [ -z "$CAPPED" ]; then CAPPED=1 exec tools/capped "$0" "$@"; fi
-mkdir -p runs; rm -rf runs/replay runs/fail
-[ -n "$RTL" ] && { $PY tests/replay.py || exit 1; }
-$PY -m pytest --collect-only -q "${@:-tests}" 2>/dev/null | grep :: |
-  xargs -d '\n' -P 3 -I{} sh -c 'o=$($PY -m pytest -q --tb=short -p no:cacheprovider "{}" 2>&1) && echo "ok   {}" || { echo "FAIL {}"; echo "$o" | cut -c1-900 | tail -25; touch runs/fail; }'
-[ ! -e runs/fail ]
+mkdir -p runs; export SCRATCH=$PWD/runs/t.$$; mkdir -p "$SCRATCH"; trap 'rm -rf "$SCRATCH"' EXIT
+[ -n "$RTL" ] && { flock runs/build.lock $PY tests/replay.py || exit 1; }
+$PY -m pytest --collect-only -q "${@:-tests}" 2>/dev/null | grep :: > "$SCRATCH/list"
+[ -s "$SCRATCH/list" ] || { echo "FAIL: no tests found"; exit 1; }
+xargs -d '\n' -P "${JOBS:-3}" -I{} sh -c 'o=$($PY -m pytest -q --tb=short -p no:cacheprovider "{}" 2>&1) && echo "ok   {}" || { echo "FAIL {}"; echo "$o" | cut -c1-900 | tail -25; touch "$SCRATCH/fail"; }' < "$SCRATCH/list"
+[ ! -e "$SCRATCH/fail" ]

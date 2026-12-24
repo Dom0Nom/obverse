@@ -1,0 +1,44 @@
+; I2S, 16 bits per channel. Role A sends clock, word select and data; B is a
+; receiver, M a sniffer. Words alternate left, right; the first is a left one.
+; A listener that joins late, or loses its place, waits for the next left word.
+.signals bclk ws sd
+.param HALF 20
+        set t0, HALF
+        set cfg, 15 | MSB
+start:  beat bclk=a0 ws=a1 t0 @ws
+        beat bclk=a1 t0 @bclk
+        beat bclk=a0 ws=a0 t0 @ws   ; select changes one bit before the word
+        set f, 0
+        li r2, 0                    ; no right word to report yet
+        [a] pull d
+        beat bclk=a1 t0 @bclk
+left:   beat bclk=a0 sd=ad t0 @bclk
+        beat bclk=a1 t0 @bclk
+        b.f start                   ; word select was not where it belongs
+        [bm] cmpi r2, 0
+        [bm] b.z first
+        [bm] push e
+first:  beat bclk=a0 sd=ad t0 @bclk
+        beat bclk=a1 t0 @bclk
+        [a] pull e
+        [a] set f, 1
+        set n, 13
+        beat bclk=a0 sd=ad t0 @bclk
+        beat bclk=a1 t0 @bclk loop.2
+        beat bclk=a0 ws=af sd=ad t0 @bclk
+        beat bclk=a1 t0 @bclk
+        beat bclk=a0 sd=ae t0 @bclk
+        beat bclk=a1 t0 @bclk
+        b.nf start
+        [bm] push d
+        li r2, 1
+        beat bclk=a0 sd=ae t0 @bclk
+        beat bclk=a1 t0 @bclk
+        [a] pull d
+        [a] set f, 0
+        set n, 13
+        beat bclk=a0 sd=ae t0 @bclk
+        beat bclk=a1 t0 @bclk loop.2
+        beat bclk=a0 ws=af sd=ae t0 @bclk
+        beat bclk=a1 t0 @bclk
+        b left
