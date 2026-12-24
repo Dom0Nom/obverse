@@ -73,6 +73,9 @@
   "PDN_CFG": "dir::pdn_cfg.tcl",
   "//": "Optional: extra power stripe pairs over the SRAM's bit-cell arrays, for better power delivery to the macro.",
   "EXTEND_STRIPES_SRAM_ARRAY_EVERY_OTHER": true,
+  "//": "Keep signals off the memory. Its LEF leaves strips of Metal4 open, the router took them as a short",
+  "//": "cut, ran into the power stripes there and spent an hour on shorts it could not always resolve.",
+  "ROUTING_OBSTRUCTIONS": [["Metal4", 3.36, 3.78, 420.0, 340.24]],
   "//": "pdngen checks the SRAM's power connections before ExtendPowerStripes makes them, so errors are expected at this stage.",
   "ERROR_ON_PDN_VIOLATIONS": 0,
 

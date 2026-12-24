@@ -46,8 +46,10 @@ module tt_um_dom0nom_obverse (
       .h_req(h_req), .h_we(h_we), .h_a(h_a), .h_d(h_d), .h_ack(h_ack), .h_qv(h_qv), .h_q(h_q),
       .on(on), .m(m), .x(x), .late(late), .role(role), .fight(fight));
 
+  wire [43:0] mi;          // the memory's inputs, held long enough after the clock edge
+  obv_hold hold [43:0] (.a({mwe, !mwe, ma, md}), .x(mi));
   RM_IHPSG13_1P_1024x32_c2_bm_bist sram (
-      .A_CLK(clk), .A_MEN(men), .A_WEN(mwe), .A_REN(!mwe), .A_ADDR(ma), .A_DIN(md), .A_DLY(1'b1), .A_DOUT(mq),
+      .A_CLK(clk), .A_MEN(men), .A_WEN(mi[43]), .A_REN(mi[42]), .A_ADDR(mi[41:32]), .A_DIN(mi[31:0]), .A_DLY(1'b1), .A_DOUT(mq),
       .A_BM(mbm), .A_BIST_CLK(1'b0), .A_BIST_EN(1'b0), .A_BIST_MEN(1'b0), .A_BIST_WEN(1'b0), .A_BIST_REN(1'b0),
       .A_BIST_ADDR(10'd0), .A_BIST_DIN(32'd0), .A_BIST_BM(32'd0));
 
@@ -59,4 +61,18 @@ module tt_um_dom0nom_obverse (
   always @(posedge clk) st <= rn ? {|on, |m | |x | |late | fight, |rx_n} : 3'd0;
   assign uo_out = {po[3], st, miso, po[2:0]};
   wire _unused = &{ena, ui_in[4], pad_v[15:12], pad_oe[15:12], 1'b0};
+endmodule
+
+// The SRAM wants its inputs steady for up to 1 ns after the clock edge and with
+// edges faster than 0.6 ns. Left to itself the flow ends each of these nets in a
+// weak delay gate far from the macro. This has the same delay and a strong end.
+module obv_hold (input wire a, output wire x);
+`ifdef SIM
+  assign x = a;
+`else
+  wire [1:0] d;
+  sg13cmos5l_dlygate4sd3_1 d0 (.A(a), .X(d[0]));
+  sg13cmos5l_dlygate4sd3_1 d1 (.A(d[0]), .X(d[1]));
+  sg13cmos5l_buf_8 b (.A(d[1]), .X(x));
+`endif
 endmodule

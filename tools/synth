@@ -6,7 +6,7 @@ if [ -z "$CAPPED" ]; then CAPPED=1 LIMIT=600 exec tools/capped "$0" "$@"; fi
 P=/mnt/fast/asic/pdk/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lib; T=${1:-obv_core}
 L=$P/sg13cmos5l_stdcell_slow_1p08V_125C.lib; mkdir -p runs/sta
 printf 'set_driving_cell sg13cmos5l_buf_2\nset_load 15.0\n' > runs/sta/abc.constr
-/mnt/fast/asic/oss-cad-suite/bin/yosys -q -l runs/synth_$T.log -p "read_verilog src/*.v; synth -flatten -top $T; dfflibmap -liberty $L; abc -liberty $L -constr runs/sta/abc.constr -D ${PS:-16000}; opt_clean -purge; tee -o runs/area_$T.txt stat -liberty $L; write_verilog -noattr runs/sta/$T.nl.v" 2>&1 | tail -5
+/mnt/fast/asic/oss-cad-suite/bin/yosys -q -l runs/synth_$T.log -p "read_liberty -lib -ignore_miss_func $L; read_verilog src/*.v; synth -flatten -top $T; dfflibmap -liberty $L; abc -liberty $L -constr runs/sta/abc.constr -D ${PS:-16000}; opt_clean -purge; tee -o runs/area_$T.txt stat -liberty $L; write_verilog -noattr runs/sta/$T.nl.v" 2>&1 | tail -5
 grep -E 'Chip area|cells|dfrbp' runs/area_$T.txt; grep -iE 'latch inferred|conflicting|multiple driv' runs/synth_$T.log | head -5
 [ -z "$STA" ] && exit 0
 cp $L runs/sta/slow.lib
