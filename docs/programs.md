@@ -37,3 +37,46 @@ file can be changed when assembling.
 * **MDIO PHY**: changes data on the falling clock edge.
 * **1-Wire**: a master that resets in the middle of a slot is not followed.
 * **PS/2**: device to host only.
+
+## Writing a new one: DMX512 in 25 instructions
+
+DMX512 is a 250 kbit/s serial line for stage lights. A packet starts with a break
+(at least 92 us low), a mark, and then up to 513 bytes with two stop bits. Read
+the specification as a conversation, with the console as A and the lamp as B:
+
+1. *A byte is a start bit, eight data bits, and a stop bit.* A makes the falling
+   edge, everybody else waits for it and samples mid-bit from there on:
+
+   ```
+   beat tx=a0 t0 @tx mid        ; start bit
+   beat tx=ad t0 mid loop.1     ; eight data bits, into everyone's d
+   ```
+
+2. *A break is a byte whose stop bit is missing.* So the stop bit is something A
+   decides and the others learn. That is what the flag is for:
+
+   ```
+   beat tx=af t0 mid            ; 1: a byte. 0: a break has begun
+   b.nf break
+   ```
+
+   A sets `f` beforehand, from bit 8 of the host's word, in `[a]` instructions.
+   After this beat everyone's `f` holds what was on the wire, so everyone takes
+   the same branch.
+
+3. *Listeners must accept shorter breaks than consoles send.* Only the time
+   differs, so only the duration register does:
+
+   ```
+   [a]  set t1, 16 * BIT        ; 104 us in total
+   [bm] set t1, 11 * BIT        ; 88 us is enough
+   ```
+
+Then check that nobody can lose the thread, for all data and all paths:
+
+```
+$ python -m obverse.agree fw/dmx.obv
+fw/dmx.obv: all roles agree on every path (43 situations)
+```
+
+and test it against a model of the other side (`tests/test_later.py`).

@@ -21,6 +21,10 @@ not, you wait for it and check it. After the loop **every party holds the same
 byte in `d`**, because every party, the sender included, took it from the wire.
 From there on they branch the same way and stay in step for the whole transaction.
 
+![An I2C read: SCL and SDA coloured by who pulls them low, and the identical words that controller, target and sniffer report](docs/i2c.svg)
+
+*Drawn from a simulation by `tools/wave.py`.*
+
 What follows from that one idea:
 
 * **One program instead of three.** Controller, target and monitor of a protocol
