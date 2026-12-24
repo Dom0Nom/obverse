@@ -1,3 +1,4 @@
+import pytest
 from util import *
 from obverse.wire.uart import UartRx, UartTx
 from obverse.wire.spi import SpiSlave, SpiMaster
@@ -13,9 +14,10 @@ def test_uart_three_roles():
     assert rx(b) == data and rx(m) == data and not bus.fights
 
 
-def test_uart_listener_against_model():
+@pytest.mark.parametrize('err', (-.02, 0, .02))
+def test_uart_listener_against_model(err):
     b, = chips(fw('uart'), (I.B,))
-    for err in (-.02, 0, .02):
+    if True:
         bus, t = Bus(b), UartTx(0, 115107.9, baud_error=err)
         t.send([0x31, 0x80, 0x7f])
         for _ in range(1000):

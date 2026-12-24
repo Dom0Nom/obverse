@@ -1,4 +1,5 @@
 import random
+import pytest
 from util import *
 from obverse.wire.can import CanFrame, CanReceiver, CanTransmitter
 
@@ -36,9 +37,10 @@ def test_one_node_to_model_and_peers():
     assert rx(a) == [0x5000] * 4 and rx(b) == sum(map(heard, fs), [])
 
 
-def test_loser_becomes_receiver_and_retries():
-    rng = random.Random(1)
-    for _ in range(6):
+@pytest.mark.parametrize('seed', range(6))
+def test_loser_becomes_receiver_and_retries(seed):
+    rng = random.Random(seed)
+    for _ in range(1):
         ids = rng.sample(range(0x7f0), 3)
         n = rng.randrange(9)
         fs = [CanFrame(i, bytes(rng.randrange(256) for _ in range(n))) for i in ids]

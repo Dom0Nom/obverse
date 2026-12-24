@@ -1,0 +1,10 @@
+#!/bin/bash
+# Every test function in parallel, inside one 2-core, 3 GB limit.
+cd "$(dirname "$0")/.." || exit 1
+export RTL; export PYTHONPATH=. PY=${PY:-/mnt/fast/asic/venv/bin/python}
+if [ -z "$CAPPED" ]; then CAPPED=1 exec tools/capped "$0" "$@"; fi
+mkdir -p runs; rm -rf runs/replay runs/fail
+[ -n "$RTL" ] && { $PY tests/replay.py || exit 1; }
+$PY -m pytest --collect-only -q "${@:-tests}" 2>/dev/null | grep :: |
+  xargs -d '\n' -P 3 -I{} sh -c 'o=$($PY -m pytest -q --tb=short -p no:cacheprovider "{}" 2>&1) && echo "ok   {}" || { echo "FAIL {}"; echo "$o" | cut -c1-900 | tail -25; touch runs/fail; }'
+[ ! -e runs/fail ]

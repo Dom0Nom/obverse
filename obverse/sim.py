@@ -1,62 +1,64 @@
-"""Cycle-accurate model. Four engines share one program store in strict
-rotation; each has a beat unit that moves and watches wires every cycle.
+"""Cycle-accurate model of the chip; the RTL is compared with it every clock.
 
-A beat says what the wires do and who does it. The role register decides
-whether this chip performs that part or observes it.
+Four engines share one program store in strict rotation (engine t executes in
+cycles where now % 4 == t). Each engine has a beat unit that moves and watches
+wires in every cycle. A beat says what the wires do and who does it; the role
+register decides whether this engine performs that part or observes it.
+
+Style: every value read in a cycle is the registered one. Thread results are
+collected in `post` and applied after the beat unit has run.
 """
 from collections import deque
 from . import isa as I
 
-LAT = 3   # cycles from an output register to the synchronised input
+LAT = 5         # decision -> output flop -> pad flop -> 2 sync flops -> pin select flop
+ALU_NAMES, COND_NAMES = list(I.ALU), list(I.COND)
+STATE = ('pc lr on cfg pins role n f m x z late cur nxt cnt mcnt sampled armed acnt waiting early '
+         'lvl run last out oe hold sin sprev snap mem2').split()
 
 
 class Engine:
     def __init__(self, chip, tid):
         self.chip, self.tid = chip, tid
+        self.sin = self.sprev = 15
         self.reset()
 
     def reset(self):
         self.pc = self.lr = 0
         self.on = False
-        self.r = [0] * 8
-        self.t = [1] * 4
-        self.cfg, self.pins, self.role, self.n = 7, 0x3210, I.M, 0
-        self.f = self.m = self.x = self.z = 0
-        self.late = 0
+        self.r, self.t = [0] * 8, [0] * 4
+        self.cfg, self.pins, self.role, self.n = 0, 0x3210, I.M, 0
+        self.f = self.m = self.x = self.z = self.late = 0
         self.tx, self.rx = deque(), deque()
         self.cur = self.nxt = None
-        self.time, self.sampled, self.armed, self.wait = 0, True, False, 0
+        self.cnt = self.mcnt = self.acnt = 0
+        self.sampled, self.armed, self.waiting, self.early = True, False, False, False
         self.lvl, self.run, self.last = 1, 0, 0
-        self.out, self.oe = 0, 0           # per signal
-        self.hold = None
-        self.sin = self.sprev = 0
-        self.snap = 0
+        self.out = self.oe = self.hold = self.snap = 0
+        self.mem2 = False           # second slot of a memory instruction
+        self.post, self.starting = [], False
 
-    # ---- wires
+    # ------------------------------------------------------------ beat unit
     def mine(self, act):
         return act & 7 >= 2 and self.role == act >> 3
 
-    def sig(self, v, k):
-        return v >> k & 1
-
     def value(self, act):
-        v = act & 7
-        w = self.cfg & 15
+        v, top = act & 7, self.cfg & 15 if self.cfg & I.MSB else 0
         if v in (I.VD, I.VND):
-            b = self.r[I.D] >> (w if self.cfg & I.MSB else 0) & 1
+            b = self.r[I.D] >> top & 1
             if self.cfg & I.NRZI:
-                b = self.lvl ^ 1 ^ b
+                b ^= self.lvl ^ 1
             return b ^ (v == I.VND)
         if v == I.VE:
-            return self.r[I.E] >> (w if self.cfg & I.MSB else 0) & 1
+            return self.r[I.E] >> top & 1
         return self.f if v == I.VF else v & 1
 
     def shift(self, r, b):
-        w = (self.cfg & 15) + 1
+        w = self.cfg & 15
         if self.cfg & I.MSB:
-            self.r[r] = (self.r[r] << 1 | b) & ((1 << w) - 1)
+            self.r[r] = (self.r[r] << 1 | b) & (1 << w + 1) - 1
         else:
-            self.r[r] = (self.r[r] & ((1 << w) - 1)) >> 1 | b << (w - 1)
+            self.r[r] = (self.r[r] & (1 << w + 1) - 1) >> 1 | b << w
 
     def drive(self, w):
         for k in range(4):
@@ -71,16 +73,16 @@ class Engine:
 
     def sample(self, s):
         """Every party, the driver included, takes its data from the wire."""
-        w = self.cur
+        w, cfg = self.cur, self.cfg
         self.sampled = True
-        got_d = counted = False
+        got_d = counted = lost = False
         for k in range(4):
             act = w >> 4 * k & 15
-            v, b = act & 7, self.sig(s, k)
-            if act in (I.KEEP, I.Z) or v < 2:
+            v, b = act & 7, s >> k & 1
+            if v < 2:
                 continue
-            od = self.cfg >> 10 + k & 1
-            lost = self.mine(act) and od and self.sig(self.out, k) and not b
+            if self.mine(act) and cfg >> 10 + k & 1 and self.out >> k & 1 and not b and v != I.VF:
+                lost = True
             if v in (I.V0, I.V1):
                 if b != v & 1:
                     self.m = 1
@@ -91,152 +93,143 @@ class Engine:
             elif not got_d:
                 got_d = True
                 b ^= v == I.VND
-                raw, b = b, (1 ^ b ^ self.lvl if self.cfg & I.NRZI else b)
+                raw, b = b, (1 ^ b ^ self.lvl if cfg & I.NRZI else b)
                 self.lvl = raw
                 self.shift(I.D, b)
                 if w >> 25 & 1:
                     c, p = self.r[I.C], self.r[I.P]
-                    if self.cfg & I.MSB:
+                    if cfg & I.MSB:
                         self.r[I.C] = (c << 1 & 0xffff) ^ (p if (c >> 15 ^ b) & 1 else 0)
                     else:
                         self.r[I.C] = c >> 1 ^ (p if (c ^ b) & 1 else 0)
             if not counted:
                 counted = True
-                if self.cfg & I.RUNANY:
+                if cfg & I.RUNANY:
                     self.run = min(self.run + 1, 15) if b == self.last else 1
                 else:
                     self.run = min(self.run + 1, 15) if b else 0
                 self.last = b
-            if lost and v != I.VF and self.cfg & I.ARB:
-                self.role = I.B          # beaten: carry on as a listener
-                self.oe = 0
-                self.m = 1
+        if lost and cfg & I.ARB:
+            self.role, self.oe, self.m = I.B, 0, 1      # beaten: carry on as a listener
 
-    def start(self, t):
-        self.cur, self.nxt, self.time = self.nxt, None, t
+    def start(self, seen):
+        """Begin the queued beat. seen: its first edge was just observed, so it
+        began LAT cycles ago; otherwise it begins now."""
+        self.cur, self.nxt = self.nxt, None
+        dur = self.t[self.cur >> 16 & 3]
+        self.cnt = max(dur - 1 - (LAT if seen else 0), 0)
+        self.mcnt = max((dur >> 1) - 1, 0) if seen else (dur >> 1) + LAT - 1
         self.sampled = not any((self.cur >> 4 * k & 7) >= 2 for k in range(4))
-        self.armed, self.wait = False, 0
+        self.armed = self.waiting = self.early = False
 
-    def tick(self, sin):
-        """One clock of the beat unit."""
-        self.sprev, self.sin = self.sin, sin
-        cur, nxt = self.cur, self.nxt
-        over = True
-        if nxt is None and self.cfg & I.STRETCH and self.role == I.B and self.sprev & ~sin & 1 and self.on:
-            self.hold = 0                  # the clock fell and we have nothing queued yet
-        if cur is not None:
-            dur = self.t[cur >> 16 & 3]
-            self.time = min(self.time + 1, 0xffff)
-            mid = cur >> 21 & 1
-            if mid and not self.sampled:
-                if self.cfg & I.RESYNC and self.role != I.A and self.time > 1:
-                    pass
-                if self.time >= (dur >> 1) + LAT:
-                    self.sample(self.sin)
-            if self.cfg & I.RESYNC and self.role != I.A and self.sin ^ self.sprev and mid:
-                if self.time <= dur >> 1:
-                    self.time = LAT
-                elif self.sampled:
-                    self.time = dur + LAT  # an early edge begins the next bit
-            over = self.time >= dur
+    def tick(self):
+        cur, nxt, sin, sprev, cfg = self.cur, self.nxt, self.sin, self.sprev, self.cfg
+        over = cur is None or self.cnt == 0
+        was_late = over and cur is not None and self.waiting
+        mid = cur is not None and cur >> 21 & 1
+        unsampled = cur is not None and not self.sampled
+        edge = cfg & I.RESYNC and self.role != I.A and mid and (sin ^ sprev) & 1
+        mz = self.mcnt == 0
+        if self.cnt:
+            self.cnt -= 1
+        if self.mcnt:
+            self.mcnt -= 1
+        if self.acnt:
+            self.acnt -= 1
+        if cfg & I.STRETCH and self.role == I.B and self.on and nxt is None and sprev & ~sin & 1:
+            self.hold = 1                   # the clock fell and nothing is queued yet
+        if mid and unsampled:
+            if edge:                        # an edge in the first half: the bit began here
+                dur = self.t[cur >> 16 & 3]
+                self.cnt, self.mcnt = max(dur - 1 - LAT, 0), max((dur >> 1) - 1, 0)
+            elif mz:
+                self.sample(sin)
+            return                          # nothing else happens before the sample
+        if edge and not over:             # an edge in the second half: the next bit begins
+            self.early = over = True
+            self.cnt = 0
         if nxt is None:
+            if over:
+                self.waiting = True
             return
-        pace = nxt >> 18 & 7
-        if not pace & 4:
-            if over and (cur is None or self.sampled or not cur >> 21 & 1):
-                if cur is not None and not self.sampled:
-                    self.sample(self.sin)
-                t = self.time - dur if cur is not None and self.time - dur <= LAT + 1 else 0
-                self.start(t)
+        if not nxt >> 20 & 1:               # self-timed
+            if over:
+                if unsampled:
+                    self.sample(sin)
+                early = self.early
+                self.start(early)
+                self.late |= was_late
                 self.drive(self.cur)
             return
-        k = pace & 3
+        k = nxt >> 18 & 3                   # paced by an edge
         act = nxt >> 4 * k & 15
-        own = self.mine(act)
-        if self.hold == k and act & 1 and over:
-            self.hold = None
+        own, want = self.mine(act), act & 1
+        if k == 0 and want and over:
+            self.hold = 0
         if own and not self.armed:
-            if not over or (cur is not None and cur >> 21 & 1 and not self.sampled):
-                return
-            self.armed = True
-            self.wait = 0
-            self.drive(nxt)
+            if over:
+                self.armed, self.acnt = True, LAT - 1
+                self.waiting, self.mcnt = True, self.t[3]
+                self.drive(nxt)
             return
-        self.wait = min(self.wait + 1, 0xffff)
-        hit = self.sig(self.sin, k) == act & 1 and not (own and self.wait < LAT)
-        if not hit and nxt >> 26 & 1 and self.wait >= self.t[3]:
-            self.x = 1
-            hit = True
+        if over and not self.waiting:
+            self.waiting, self.mcnt = True, self.t[3]
+            mz = False
+        hit = (sin >> k & 1) == want and not (own and self.acnt)
+        if not hit and nxt >> 26 & 1 and self.waiting and mz:
+            self.x = hit = 1
         if hit:
-            if cur is not None and not self.sampled:
-                self.sample(self.sprev)
-            self.start(LAT)
+            if unsampled:
+                self.sample(sprev)
+            self.start(True)
             if not own:
                 self.drive(self.cur)
-                if self.cfg & I.STRETCH and self.role == I.B and k == 0 and not act & 1:
-                    self.hold = 0
-            self.snap = self.sin
+                if cfg & I.STRETCH and self.role == I.B and k == 0 and not want:
+                    self.hold = 1
+            self.snap = sin
 
     def pads(self):
         """(value, enable) per signal after open drain and stretching."""
-        v = oe = 0
-        for k in range(4):
-            e, o = self.oe >> k & 1, self.out >> k & 1
-            if self.cfg >> 10 + k & 1:
-                e, o = e & (o ^ 1), 0
-            if self.hold == k:
-                e, o = 1, 0
-            v |= o << k
-            oe |= e << k
-        return v, oe
+        od = self.cfg >> 10 & 15
+        oe = self.oe & ~(od & self.out) | self.hold
+        return self.out & ~od & ~self.hold, oe
 
-    # ---- instructions
+    # --------------------------------------------------------- instructions
+    def carries(self):
+        return self.cur is not None and any((self.cur >> 4 * k & 7) >= I.VD for k in range(4))
+
     def quiet(self):
         """No outstanding beat can still change d, e, f, c or the run count."""
-        return self.nxt is None and (self.sampled or not self.carries(self.cur))
-
-    @staticmethod
-    def carries(w):
-        return any((w >> 4 * k & 7) >= I.VD for k in range(4))
+        return self.nxt is None and (self.sampled or not self.carries())
 
     def step(self):
         if not self.on:
             return
-        w = self.chip.mem[self.pc]
-        nxt = self.pc + 1
+        post = self.post
+        w, nxt = self.chip.mem[self.pc], self.pc + 1 & 0x3ff
         op = w >> 30
         if op == 2:
             if self.nxt is not None:
                 return
-            if self.cur is not None and self.sampled and not w >> 20 & 1 and w >> 21 & 1 \
-                    and self.time > self.t[self.cur >> 16 & 3] + 8 and self.role == I.A:
-                self.late += 1
-            self.nxt = w
+            post.append(('nxt', w))
             if w >> 24 & 1:
-                self.n = self.n - 1 & 0xffff
-                if self.n:
-                    nxt = self.pc - (w >> 22 & 3)
-            self.pc = nxt
-            return
-        if op == 3:
-            if not self.quiet_wires():
+                post.append(('n', self.n - 1 & 0xffff))
+                if self.n != 1:
+                    nxt = self.pc - (w >> 22 & 3) & 0x3ff
+        elif op == 3:
+            if self.nxt is not None:
                 return
             if self.role == w >> 29 & 1:
                 take = self.f
             else:
-                a = self._pick(w >> 27 & 3, w >> 25 & 3)
-                b = self._pick(w >> 23 & 3, w >> 21 & 3)
-                if not a and not b:
+                take, b = self._pick(w >> 27 & 3, w >> 25 & 3), self._pick(w >> 23 & 3, w >> 21 & 3)
+                if not take and not b:
                     return
-                take = a
-            self.pc = w & 0x3ff if take else nxt
-            return
-        if not w >> 27 + self.role & 1:
-            self.pc = nxt
-            return
-        if op == 1:
-            c, tgt = w >> 23 & 15, w & 0x3ff
-            name = list(I.COND)[c]
+            nxt = w & 0x3ff if take else nxt
+        elif not w >> 27 + self.role & 1:
+            pass                            # another role's work
+        elif op == 1:
+            name, tgt = COND_NAMES[w >> 23 & 15], w & 0x3ff
             if name in ('f', 'nf', 'x', 'run') and not self.quiet():
                 return
             if name in ('m', 'nm') and not (self.nxt is None and self.sampled):
@@ -245,32 +238,34 @@ class Engine:
                     'z': self.z, 'nz': not self.z, 'run': self.run >= (w >> 16 & 15),
                     'djnz': self.n != 1, 'call': 1, 'ret': 1}[name]
             if name in ('m', 'nm'):
-                self.m = 0
-            if name == 'x':
-                self.x = 0
-            if name == 'djnz':
-                self.n = self.n - 1 & 0xffff
-            if name == 'call':
-                self.lr = nxt
-            self.pc = (self.lr if name == 'ret' else tgt) if take else nxt
+                post.append(('m', 0))
+            elif name == 'x':
+                post.append(('x', 0))
+            elif name == 'djnz':
+                post.append(('n', self.n - 1 & 0xffff))
+            elif name == 'call':
+                post.append(('lr', nxt))
+            nxt = (self.lr if name == 'ret' else tgt) if take else nxt
+        elif self.compute(w):
             return
-        self.compute(w, nxt)
-
-    def quiet_wires(self):
-        return self.nxt is None
+        post.append(('pc', nxt))
 
     def _pick(self, k, v):
-        now = self.sig(self.sin, k)
-        return now != self.sig(self.snap, k) if v == 2 else now == v
+        now = self.sin >> k & 1
+        return now != self.snap >> k & 1 if v == 2 else now == v
 
-    def compute(self, w, nxt):
-        name = list(I.ALU)[w >> 22 & 31]
-        rd, rs, imm = w >> 19 & 7, w >> 16 & 7, w & 0xffff
-        uses = {rd, rs} if name not in ('li', 'seti', 'set') else {rd} if name == 'li' else {rs} if name == 'set' else set()
-        if name in ('sync', 'halt', 'has') or uses & {I.D, I.E, I.C, I.P} or name in ('set', 'seti') and \
-                (imm if name == 'set' else rd | (rs & 1) << 3) not in (7,):
-            if not self.quiet():
-                return
+    def compute(self, w):
+        """Returns True while the instruction has to be retried."""
+        name = ALU_NAMES[w >> 22 & 31]
+        rd, rs, imm, post = w >> 19 & 7, w >> 16 & 7, w & 0xffff, self.post
+        if name in ('set', 'seti'):
+            sp = imm & 15 if name == 'set' else rd | (rs & 1) << 3
+            busy = sp != 7 or name == 'set' and rs >= 4
+        else:
+            busy = name in ('sync', 'halt', 'has') or rd >= 4 or \
+                rs >= 4 and name not in ('li', 'addi', 'andi', 'xori', 'cmpi', 'pull', 'push', 'nop')
+        if busy and not self.quiet():
+            return True
         a, b = self.r[rd], self.r[rs]
         res = None
         if name in ('mov', 'add', 'sub', 'and', 'or', 'xor', 'shl', 'shr', 'cmp'):
@@ -279,42 +274,63 @@ class Engine:
         elif name in ('li', 'addi', 'andi', 'xori', 'cmpi'):
             res = {'li': imm, 'addi': a + imm, 'andi': a & imm, 'xori': a ^ imm, 'cmpi': a - imm}[name] & 0xffff
         elif name in ('set', 'seti'):
-            sp, v = (imm, b) if name == 'set' else (rd | (rs & 1) << 3, imm)
+            v = b if name == 'set' else imm
             if sp < 4:
-                self.t[sp] = v
-            else:
-                setattr(self, ('cfg', 'pins', 'role', 'n', 'f')[sp - 4], v & 1 if sp == 8 else v)
+                post.append(('t', sp, v))
+            elif sp < 9:
+                key, mask = (('cfg', 0x3fff), ('pins', 0xffff), ('role', 3), ('n', 0xffff), ('f', 1))[sp - 4]
+                post.append((key, 2 if key == 'role' and v & 2 else v & mask))
         elif name == 'pull':
             if not self.tx:
-                return
-            self.r[rd] = self.tx.popleft()
+                return True
+            res = self.tx.popleft()
         elif name == 'push':
             if len(self.rx) >= self.chip.depth:
-                return
+                return True
             self.rx.append(a)
         elif name == 'has':
-            self.f = int(bool(self.tx))
-        elif name == 'ld':
-            self.r[rd] = self.chip.mem[(b + imm) & 0x3ff] & 0xffff
-        elif name == 'st':
-            self.chip.mem[(b + imm) & 0x3ff] = a
+            post.append(('f', int(bool(self.tx))))
+        elif name in ('ld', 'st'):
+            post.append(('mem2', not self.mem2))
+            if not self.mem2:
+                if name == 'st':
+                    self.chip.mem[(b + imm) & 0x3ff] = a
+                return True
+            if name == 'ld':
+                res = self.chip.mem[(b + imm) & 0x3ff] & 0xffff
         elif name == 'halt':
-            self.on = False
+            post.append(('on', False))
         if res is not None:
-            if name not in ('mov', 'li'):
-                self.z = int(res == 0)
+            if name not in ('mov', 'li', 'pull', 'ld'):
+                post.append(('z', int(res == 0)))
             if name not in ('cmp', 'cmpi'):
-                self.r[rd] = res
-        self.pc = nxt
+                post.append(('r', rd, res))
+        return False
+
+    def commit(self):
+        for p in self.post:
+            if len(p) == 3:
+                getattr(self, p[0])[p[1]] = p[2]
+            else:
+                setattr(self, p[0], p[1])
+        self.post.clear()
+
+    def state(self):
+        return {k: getattr(self, k) for k in STATE} | {'r': list(self.r), 't': list(self.t)}
 
 
 class Chip:
-    """Sixteen pins. step(wires) consumes the wire levels of this cycle."""
+    """Pins 0-7 uio, 8-11 uo (read back internally), 12-15 ui."""
 
     def __init__(self, depth=4):
         self.mem, self.depth = [0] * 1024, depth
         self.eng = [Engine(self, i) for i in range(4)]
         self.s1 = self.s2 = 0xffff
+        self.pad_v = self.pad_oe = 0
+        self.fight = 0
+        self.feed, self.got = [deque() for _ in range(4)], [[] for _ in range(4)]
+        self.log = None             # per-cycle record for the RTL replay
+        self.level = [0] * 4, [0] * 4   # queue levels at the start of the cycle
         self.now = 0
 
     def load(self, prog, base=0):
@@ -324,35 +340,66 @@ class Chip:
     def go(self, tid, pc, role, pins=0x3210):
         e = self.eng[tid]
         e.reset()
-        e.pc, e.role, e.pins, e.on = pc, role, pins, True
+        e.pc, e.role, e.pins, e.starting = pc, role, pins, True   # runs from its next slot
         return e
 
     def pads(self):
-        v = oe = 0
-        for e in self.eng:
-            ev, eo = e.pads()
-            for k in range(4):
-                if eo >> k & 1:
-                    p = e.pins >> 4 * k & 15
-                    oe |= 1 << p
-                    v |= (ev >> k & 1) << p
-        return v, oe
+        return self.pad_v, self.pad_oe
 
     def step(self, wires):
-        self.s2, self.s1, seen = self.s1, wires, self.s2
-        slot = self.eng[self.now & 3]
+        """One clock. wires: the levels on the sixteen pins in this cycle."""
+        hi = lo = 0
         for e in self.eng:
-            e.tick(sum((seen >> (e.pins >> 4 * k & 15) & 1) << k for k in range(4)))
-        slot.step()
-        self.now += 1
+            v, oe = e.pads()
+            for k in range(4):
+                if oe >> k & 1:
+                    p = 1 << (e.pins >> 4 * k & 15)
+                    if v >> k & 1:
+                        hi |= p
+                    else:
+                        lo |= p
+        pins = [e.pins for e in self.eng]
+        for e in self.eng:
+            if e.tid == self.now & 3:
+                e.step()
+            e.tick()
+            e.commit()
+        for e, pn in zip(self.eng, pins):
+            e.sprev = e.sin
+            e.sin = sum((self.s2 >> (pn >> 4 * k & 15) & 1) << k for k in range(4))
+        self.s2 = self.s1
+        self.s1 = wires & 0xf0ff | (self.pad_v & 0x0f00)
+        self.pad_v, self.pad_oe = hi & ~lo, hi | lo
+        self.fight |= bool(hi & lo)
+        self.host(wires)
+        self.now = self.now + 1 & 0xffff
+
+
+    def host(self, wires):
+        """An ideal host: starts engines, moves one word each way per cycle."""
+        ev = dict(wires=wires, go=None, push=None, pop=None)
+        e = self.eng[self.now & 3]
+        if e.starting:
+            e.starting, e.on, e.waiting = False, True, False
+            ev['go'] = (e.tid, e.role, e.pins, e.pc)
+        i = self.now & 3
+        if self.feed[i] and ev['go'] is None and not e.starting and self.level[0][i] < self.depth:
+            w = self.feed[i].popleft()
+            self.eng[i].tx.append(w)
+            ev['push'] = i, w
+        if self.level[1][i]:
+            self.got[i].append(self.eng[i].rx.popleft())
+            ev['pop'] = i
+        self.level = [len(e.tx) for e in self.eng], [len(e.rx) for e in self.eng]
+        if self.log is not None:
+            self.log.append((ev, [e.state() if e.on or e.tid == 0 else None for e in self.eng], self.pad_v, self.pad_oe))
 
 
 class Bus:
     """Resolved wires with pull-ups; opposite levels driven at once are recorded."""
 
     def __init__(self, *chips):
-        self.chips, self.models, self.cycle, self.fights = chips, [], 0, []
-        self.trace = []
+        self.chips, self.cycle, self.fights, self.trace = chips, 0, [], []
 
     def step(self, ext=None):
         hi = lo = 0
