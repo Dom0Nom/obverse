@@ -50,12 +50,12 @@ module obv_engine (
   reg  [9:0]  lr;
   reg  [15:0] cfg;
   reg         f, z, mem2;
-  // Beat words keep only the bits the beat unit uses: [26] timeout, [25] crc, [21] mid, [20:0].
+  // Beat words keep only the bits the beat unit uses: [27] stuffed bit, [26] timeout, [25] crc, [21] mid, [20:0].
   reg         cur_v, nxt_v;
   reg  [31:0] nxt;
   reg  [15:0] cur_act;
   reg  [1:0]  cur_t;
-  reg         cur_mid, cur_crc;
+  reg         cur_mid, cur_crc, cur_stf;
   reg  [15:0] cnt, mcnt;
   reg         sampled, armed, waiting, early;
   reg  [2:0]  acnt;
@@ -93,9 +93,9 @@ module obv_engine (
   // A self-timed beat never starts in the cycle that samples; a paced one may arm the cycle after.
   wire do_arm     = nxt_v && paced && own && !armed && over && !mid_open;
   wire wait_now   = nxt_v && paced && !(own && !armed) && !mid_open;
-  wire enter_wait = wait_now && over && !waiting;
+  wire enter_wait = wait_now && over && !armed;   // the timeout runs from here
   wire level_ok   = (sin[pk] == want) && !(own && acnt != 3'd0);
-  wire expired    = nxt[26] && waiting && mz;
+  wire expired    = nxt[26] && armed && mz;
   wire start_hit  = wait_now && (level_ok || expired);
   wire start      = start_free || start_hit;
   wire do_sample  = mid_hit || (unsampled && start);
@@ -118,7 +118,7 @@ module obv_engine (
       v = cur_act[4*k +: 3];
       if (v >= 3'd2) begin
         s_any = 1; s_first = s[k]; s_isd = (v == VD || v == VND);
-        if (mine(cur_act[4*k +: 4], role) && od[k] && out[k] && !s[k] && v != VF) s_lost = 1;
+        if (mine(cur_act[4*k +: 4], role) && od[k] && out[k] && !s[k] && v != VF && !cur_stf) s_lost = 1;
       end
       if ((v == V0 || v == V1) && s[k] != v[0]) s_bad = 1;
       if (v == VF) begin s_f = 1; s_fb = s[k]; end
@@ -131,10 +131,12 @@ module obv_engine (
     s_db = c_nrzi ? ~(s_raw ^ lvl) : s_raw;
   end
   wire        s_end   = c_pair && s_hi && s_lo;     // both wires of the pair equal: the end
-  wire        s_dv    = do_sample && s_d && !s_end;
+  wire        s_bv    = do_sample && s_d && !s_end;
+  wire        s_dv    = s_bv && !cur_stf;          // a stuffed bit is only checked
+  wire        s_k0    = c_nrzi && (cur_act[2:0] == V0 || cur_act[2:0] == V1);   // a constant sets the level too
   wire        s_bit   = s_isd ? s_db : s_first;
   wire [15:0] d_s     = s_dv ? shin(d, s_db, c_msb, top, wmask) : d;
-  wire        lvl_s   = (do_sample && s_end) ? 1'b1 : s_dv ? s_raw : lvl;
+  wire        lvl_s   = (do_sample && s_end) ? 1'b1 : s_bv ? s_raw : (do_sample && s_k0) ? s[0] : lvl;
   wire        cfb     = (c_msb ? c[15] : c[0]) ^ s_db;
   wire [15:0] c_s     = (c_msb ? {c[14:0], 1'b0} : {1'b0, c[15:1]}) ^ (cfb ? p : 16'd0);
   wire [3:0]  run_inc = (run == 4'd15) ? 4'd15 : run + 4'd1;
@@ -147,7 +149,9 @@ module obv_engine (
   wire       d_head = s_dv ? (c_msb ? (top == 0 ? s_db : d[top - 4'd1]) : (top == 0 ? s_db : d[1])) : d[hd];
   wire       e_head = (do_sample && s_e) ? (c_msb ? (top == 0 ? s_eb : e[top - 4'd1]) : (top == 0 ? s_eb : e[1])) : e[hd];
   wire       f_s    = (do_sample && s_d && c_pair) ? s_end : (do_sample && s_f) ? s_fb : f;
-  wire       d_wire = c_nrzi ? ~(d_head ^ lvl_s) : d_head;
+  wire       last_s = (do_sample && s_any && !s_end) ? s_bit : last;
+  wire       d_bit  = nxt[27] ? c_any && !last_s : d_head;      // a stuffed bit breaks the run
+  wire       d_wire = c_nrzi ? ~(d_bit ^ lvl_s) : d_bit;
   wire       d_low  = c_pair && f_s;
   reg  [3:0] out_n, oe_n, flip_n;
   reg  [3:0] a;
@@ -185,10 +189,11 @@ module obv_engine (
   // Values an outstanding beat may still change or need.
   function has_d; input [15:0] w; has_d = w[2:1] == 2'd2 || w[6:5] == 2'd2 || w[10:9] == 2'd2 || w[14:13] == 2'd2; endfunction
   function has_v; input [15:0] w; input [2:0] q; has_v = w[2:0] == q || w[6:4] == q || w[10:8] == q || w[14:12] == q; endfunction
-  wire        nd = nxt_v && has_d(nxt[15:0]), cd = unsampled && has_d(cur_act);
+  wire        nb = nxt_v && has_d(nxt[15:0]), cb = unsampled && has_d(cur_act);
+  wire        nd = nb && !nxt[27], cd = cb && !cur_stf;
   wire        pend_d = nd || cd;
   wire        pend_e = (nxt_v && has_v(nxt[15:0], VE)) || (unsampled && has_v(cur_act, VE));
-  wire        pend_f = (nxt_v && has_v(nxt[15:0], VF)) || (unsampled && has_v(cur_act, VF)) || (pend_d && c_pair);
+  wire        pend_f = (nxt_v && has_v(nxt[15:0], VF)) || (unsampled && has_v(cur_act, VF)) || ((nb || cb) && c_pair);
   wire        pend_c = (nd && nxt[25]) || (cd && cur_crc);
 
   // ================================================================ execute
@@ -306,7 +311,7 @@ module obv_engine (
       role <= go ? go_role : 2'd2; pins <= go ? go_pins : 16'h3210;
       r0 <= 0; r1 <= 0; r2 <= 0; r3 <= 0; d <= 0; e <= 0; c <= 0; p <= 0;
       t0 <= 0; t1 <= 0; t2 <= 0; t3 <= 0; cfg <= 0; n <= 0; f <= 0; m <= 0; x <= 0; z <= 0; late <= 0; mem2 <= 0;
-      cur_v <= 0; nxt_v <= 0; nxt <= 0; cur_act <= 0; cur_t <= 0; cur_mid <= 0; cur_crc <= 0;
+      cur_v <= 0; nxt_v <= 0; nxt <= 0; cur_act <= 0; cur_t <= 0; cur_mid <= 0; cur_crc <= 0; cur_stf <= 0;
       cnt <= 0; mcnt <= 0; acnt <= 0; sampled <= 1; armed <= 0; waiting <= 0; early <= 0;
       lvl <= 1; run <= 0; last <= 0; out <= 0; oe <= 0; flip <= 0; hold <= 0; snap <= 0;
       if (!rst_n) begin sin <= 4'hF; sprev <= 4'hF; end
@@ -324,15 +329,15 @@ module obv_engine (
         f <= f_s;
         if (s_end) run <= 4'd15;
         else if (s_any) begin run <= run_s; last <= s_bit; end
-        if (s_bad || lost) m <= 1;
+        if (s_bad || lost || (s_bv && cur_stf && s_db != (c_any && !last))) m <= 1;
         role <= role_s;
       end
       if (early_now) early <= 1;
-      if (do_arm) begin armed <= 1; waiting <= 1; end
+      if (do_arm || enter_wait) begin armed <= 1; waiting <= 1; end
       if (enter_wait || (!nxt_v && over && !mid_open)) waiting <= 1;
       if (start) begin
         cur_v <= 1; nxt_v <= 0;
-        cur_act <= nxt[15:0]; cur_t <= nxt[17:16]; cur_mid <= nxt[21]; cur_crc <= nxt[25];
+        cur_act <= nxt[15:0]; cur_t <= nxt[17:16]; cur_mid <= nxt[21]; cur_crc <= nxt[25]; cur_stf <= nxt[27];
         sampled <= !nxt_parts; armed <= 0; waiting <= 0; early <= 0;
       end
       if (start_free && over0 && cur_v && waiting) late <= 1;
@@ -377,5 +382,5 @@ module obv_engine (
 
   assign sig_oe = (oe & ~(od & out)) | {3'd0, hold};
   assign sig_v  = out & ~od & {3'b111, ~hold};
-  wire _unused = &{nxt[31:27], nxt[24:22], 1'b0};
+  wire _unused = &{nxt[31:28], nxt[24:22], 1'b0};
 endmodule

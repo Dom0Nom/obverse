@@ -24,12 +24,12 @@ MSB, NRZI, STRETCH, ARB, RESYNC, RUNANY = 1 << 4, 1 << 5, 1 << 6, 1 << 7, 1 << 8
 PAIR, HALVES = 1 << 14, 1 << 15
 
 
-def beat(acts, t, pace=None, mid=0, back=None, crc=0, to=0):
+def beat(acts, t, pace=None, mid=0, back=None, crc=0, to=0, stuff=0):
     w = 2 << 30
     for i, a in enumerate(acts):
         w |= a << (4 * i)
     w |= t << 16 | (0 if pace is None else 4 | pace) << 18 | mid << 21
-    w |= (0 if back is None else 4 | back) << 22 | crc << 25 | to << 26
+    w |= (0 if back is None else 4 | back) << 22 | crc << 25 | to << 26 | stuff << 27
     return w
 
 

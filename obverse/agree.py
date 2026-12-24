@@ -5,7 +5,8 @@ instructions each role computes alone. At every wire instruction all three must
 have arrived at the same one, for every value either side could hold. Otherwise
 one party would be sending while the other expects something else.
 
-A register is sixteen bit terms: 0, 1 or a symbol. A bit that crosses the wire
+A register is sixteen bit terms: 0, 1 or a symbol (even numbers from 2 on; the
+odd number after it is its opposite). A bit that crosses the wire
 gives its symbol to everyone who sampled it, and that is the only way a private
 value becomes common. Branching on a symbol splits the search and substitutes
 the learned value everywhere, so a role that has not seen the symbol cannot
@@ -18,7 +19,7 @@ import sys
 from . import isa as I
 
 ALU, COND = list(I.ALU), list(I.COND)
-WIRE = 0x003fffff | 1 << 25 | 3 << 30       # beat bits all roles must share
+WIRE = 0x003fffff | 1 << 25 | 1 << 27 | 3 << 30       # beat bits all roles must share
 
 
 class Disagreement(Exception):
@@ -65,8 +66,8 @@ class World:
         return w
 
     def fresh(self, n=16):
-        self.next += n
-        return tuple(range(self.next - n, self.next))
+        self.next += 2 * n
+        return tuple(range(self.next - 2 * n, self.next, 2))
 
     def opaque(self, *key):
         if key not in self.memo:
@@ -76,9 +77,10 @@ class World:
     def subst(self, m):
         """Learns bit values. Results computed earlier from those bits are
         re-evaluated, so roles that compute before and after still agree."""
+        m = {k & ~1: v ^ (k & 1) for k, v in m.items()}
         while m:
             def g(t):
-                return m.get(t, t) if isinstance(t, int) and not isinstance(t, bool) else \
+                return (m[t & ~1] ^ (t & 1) if t & ~1 in m else t) if isinstance(t, int) and not isinstance(t, bool) else \
                     tuple(map(g, t)) if isinstance(t, tuple) else t
             for r in self.roles:
                 r.r, r.f, r.z = [g(t) for t in r.r], g(r.f), g(r.z)
@@ -96,13 +98,11 @@ class World:
                     if x != y:
                         x, y = max(x, y), min(x, y)
                         if x > 1:
-                            more[x] = more.get(y, y)
+                            more[x & ~1] = y ^ (x & 1)
             m = more
 
     @staticmethod
     def fold(op, args):
-        if op == 'not':
-            return (1 - args[0],) if args[0] < 2 else None
         if op in ('and', 'or', 'xor'):
             x, y = sorted(args)
             if y < 2:
@@ -111,6 +111,10 @@ class World:
                 return (y,)
             if x < 2 and op != 'xor':
                 return (x,)
+            if x == y ^ 1:
+                return (0 if op == 'and' else 1,)
+            if op == 'xor' and x < 2:
+                return (y ^ x,)
             return (0 if op == 'xor' else x,) if x == y else None
         if op in ('add', 'sub', 'shl', 'shr'):
             x, y = number(args[0]), number(args[1])
@@ -127,12 +131,12 @@ class World:
             r.f = r.f if keep >> 8 & 1 else 0
             r.z = r.z if keep >> 9 & 1 else const(0)
             r.lr = r.lr if keep >> 10 & 1 else 0
-        m = {0: 0, 1: 1}
-        g = lambda b: m.setdefault(b, len(m))
+        m = {0: 0}
+        g = lambda b: b if b < 2 else m.setdefault(b & ~1, 2 * len(m)) | b & 1
         for r in self.roles:
             r.r = [tuple(map(g, t)) for t in r.r]
             r.f, r.z = g(r.f), tuple(map(g, r.z))
-        self.next, self.memo, self.known = len(m), {}, {}
+        self.next, self.memo, self.known = 2 * len(m), {}, {}
         return (self.ended,) + tuple(r.key() for r in self.roles)
 
 
@@ -219,6 +223,9 @@ class Checker:
                 yield w, False
                 return
             sy = sorted({b for b in bits if b > 1})
+            if any(b ^ 1 in sy for b in sy):
+                yield w, False
+                return
             if not sy:
                 yield w, True
                 return
@@ -319,10 +326,11 @@ class Checker:
                 k = number(v)
                 if k is None:
                     raise Unsupported(f'line {self.p.lines[r.pc]}: cfg, role and n must be constants')
-                setattr(r, {4: 'cfg', 6: 'role', 7: 'n'}[sp], k)
+                setattr(r, {4: 'cfg', 6: 'role', 7: 'n'}[sp], 2 if sp == 6 and k & 2 else k)
         if res is not None:
             if name not in ('mov', 'pull', 'ld', 'swp', 'not'):
-                r.z = res
+                # a - b is zero exactly when a ^ b is
+                r.z = tuple(self.bit(w, 'xor', x, y) for x, y in zip(a, b)) if name in ('cmp', 'sub') else res
             if name != 'cmp':
                 r.r[rd] = res
         r.pc = nxt
@@ -335,10 +343,12 @@ class Checker:
             return {'and': x & y, 'or': x | y, 'xor': x ^ y}[op]
         if x <= 1:
             if op == 'xor':
-                return y if not x else w.opaque('not', y)[0]
+                return y ^ x
             return {('and', 0): 0, ('and', 1): y, ('or', 0): y, ('or', 1): 1}[op, x]
         if x == y:
             return 0 if op == 'xor' else x
+        if x == y ^ 1:
+            return 0 if op == 'and' else 1
         return w.opaque(op, min(x, y), max(x, y))[0]
 
     def arith(self, w, op, a, b):
@@ -406,7 +416,7 @@ class Checker:
 
     def wire_beat(self, w, word, end=False):
         acts = [word >> 4 * k & 15 for k in range(4)]
-        sent, contest = {}, None
+        sent, contest, stuff = {}, None, word >> 27 & 1
         for k, a in reversed(list(enumerate(acts))):
             v = a & 7
             if v < I.VD:
@@ -420,10 +430,10 @@ class Checker:
             else:
                 o = own[0]
                 sent[what] = o.r[I.D if what == 'd' else I.E][o.cfg & 15 if o.cfg & I.MSB else 0]
-                if o.cfg & I.ARB:
+                if o.cfg & I.ARB and not stuff:
                     contest = o.name
         for r in w.roles:
-            if 'd' in sent and not end:
+            if 'd' in sent and not end and not stuff:
                 d, b = r.r[I.D], sent['d']
                 r.r[I.D] = self.shift(d, b, r.cfg)
                 if word >> 25 & 1:

@@ -1,6 +1,6 @@
 """Assembler, with the knowledge check (docs/knowledge.md).
 
-  beat scl=a1 sda=ad t1 @scl mid loop.2 crc to
+  beat scl=a1 sda=ad t1 @scl mid loop.2 crc to stuff
   pick a sda~ | scl=0 -> label        [ab] li r0, 5        b.f label
 Loop counts are how many instructions to go back, this one included, minus 1.
 """
@@ -83,7 +83,7 @@ def _one(s, sig, env):
                 t = int(w[1])
             elif w.startswith('loop.'):
                 kw['back'] = int(w[5:]) - 1
-            elif w in ('mid', 'crc', 'to'):
+            elif w in ('mid', 'crc', 'to', 'stuff'):
                 kw[w] = 1
             else:
                 raise AsmError(w)

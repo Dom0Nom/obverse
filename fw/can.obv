@@ -80,10 +80,7 @@ bits:   beat can=ad t0 mid crc
         b.run 5, stuff
         djnz bits
         ret
-stuff:  mov r0, d
-        xori r0, 1
-        set f, r0
-        beat can=af t0 mid
+stuff:  beat can=ad t0 mid stuff    ; the opposite of the last five
         b.run 6, error
         djnz bits
         ret

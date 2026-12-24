@@ -42,18 +42,22 @@ class Engine:
     def mine(self, act):
         return act & 7 >= 2 and self.role == act >> 3
 
-    def value(self, act):
+    def value(self, act, stuff=0):
         v, top = act & 7, self.cfg & 15 if self.cfg & I.MSB else 0
         if v in (I.VD, I.VND):
             if self.cfg & I.PAIR and self.f:
                 return 0                    # the end: both wires low
-            b = self.r[I.D] >> top & 1
+            b = self.stuffing() if stuff else self.r[I.D] >> top & 1
             if self.cfg & I.NRZI:
                 b ^= self.lvl ^ 1
             return b ^ (v == I.VND)
         if v == I.VE:
             return self.r[I.E] >> top & 1
         return self.f if v == I.VF else v & 1
+
+    def stuffing(self):
+        """The bit a stuffed beat carries: it breaks the run being counted."""
+        return 1 - self.last if self.cfg & I.RUNANY else 0
 
     def shift(self, r, b):
         w = self.cfg & 15
@@ -69,7 +73,7 @@ class Engine:
                 continue
             self.flip &= ~(1 << k)
             if self.mine(act):
-                self.out = self.out & ~(1 << k) | self.value(act) << k
+                self.out = self.out & ~(1 << k) | self.value(act, w >> 27 & 1) << k
                 self.oe |= 1 << k
                 if act & 7 in (I.VD, I.VND) and self.cfg & I.HALVES:
                     self.out ^= 1 << k
@@ -83,17 +87,20 @@ class Engine:
         self.sampled = True
         got_d = got_e = got_f = counted = lost = False      # the lowest signal wins
         pair = {(s >> k ^ w >> 4 * k) & 1 for k in range(4) if w >> 4 * k & 7 in (I.VD, I.VND)}
+        level0 = None
         end, last = cfg & I.PAIR and len(pair) == 2, self.last
         for k in range(4):
             act = w >> 4 * k & 15
             v, b = act & 7, s >> k & 1
             if v < 2:
                 continue
-            if self.mine(act) and cfg >> 10 + k & 1 and self.out >> k & 1 and not b and v != I.VF:
+            if self.mine(act) and cfg >> 10 + k & 1 and self.out >> k & 1 and not b and v != I.VF and not w >> 27 & 1:
                 lost = True
             if v in (I.V0, I.V1):
                 if b != v & 1:
                     self.m = 1
+                if k == 0 and cfg & I.NRZI:
+                    level0 = b              # a constant sets the level the next bit refers to
             elif v == I.VF:
                 self.f = self.f if got_f else b
                 got_f = True
@@ -106,8 +113,12 @@ class Engine:
                 b ^= v == I.VND
                 raw, b = b, (1 ^ b ^ self.lvl if cfg & I.NRZI else b)
                 self.lvl = raw
-                self.shift(I.D, b)
-                if w >> 25 & 1:
+                if w >> 27 & 1:             # only checked: d and c do not see it
+                    self.m |= b != self.stuffing()
+                    b = int(b)
+                else:
+                    self.shift(I.D, b)
+                if w >> 25 & 1 and not w >> 27 & 1:
                     c, p = self.r[I.C], self.r[I.P]
                     if cfg & I.MSB:
                         self.r[I.C] = (c << 1 & 0xffff) ^ (p if (c >> 15 ^ b) & 1 else 0)
@@ -120,6 +131,8 @@ class Engine:
                 else:
                     self.run = min(self.run + 1, 15) if b else 0
                 self.last = b
+        if level0 is not None and not got_d:
+            self.lvl = level0
         if end:
             self.lvl, self.run, self.last = 1, 15, last
         if pair and cfg & I.PAIR:
@@ -189,11 +202,11 @@ class Engine:
                 self.waiting, self.mcnt = True, self.t[3]
                 self.drive(nxt)
             return
-        if over and not self.waiting:
-            self.waiting, self.mcnt = True, self.t[3]
+        if over and not self.armed:         # the timeout runs from here, however long the queue was empty
+            self.armed, self.waiting, self.mcnt = True, True, self.t[3]
             mz = False
         hit = (sin >> k & 1) == want and not (own and settling)
-        if not hit and nxt >> 26 & 1 and self.waiting and mz:
+        if not hit and nxt >> 26 & 1 and self.armed and mz:
             self.x = hit = 1
         if hit:
             if unsampled:
@@ -220,7 +233,7 @@ class Engine:
         for w in ([self.nxt] if self.nxt is not None else []) + ([self.cur] if self.cur is not None and not self.sampled else []):
             v = {w >> 4 * k & 7 for k in range(4)}
             d = I.VD in v or I.VND in v
-            if {'d': d, 'e': I.VE in v, 'f': I.VF in v or d and self.cfg & I.PAIR, 'c': d and w >> 25 & 1}[what]:
+            if {'d': d and not w >> 27 & 1, 'e': I.VE in v, 'f': I.VF in v or d and self.cfg & I.PAIR, 'c': d and w >> 25 & 1 and not w >> 27 & 1}[what]:
                 return True
         return False
 

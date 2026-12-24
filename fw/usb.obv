@@ -1,0 +1,198 @@
+; USB low speed. Role A is whoever sends the current packet; the role passes
+; from side to side as the conversation goes: IN hands it to the device, data
+; hands it to the other side for the ACK, everything else returns it to the host.
+; Start the host engine as role A, the device as B, a sniffer as M.
+;
+; Words to send: PID | flags<<8, then
+;   flags 0: one 16-bit word (a token with its CRC5, or 0 for an empty data packet)
+;   flags 1: nothing (a handshake)
+;   flags 2: data bytes, 0x100 marks the last one; the CRC16 is added here
+; A device queues the data packet for its next IN; until then it answers NAK.
+; ACKs are sent by themselves. Heard packets are pushed as PID, bytes,
+; then 0x4000 good, 0x4001 damaged; 0x4002 when no answer came.
+.signals dm dp
+.param BIT CLK // 1500000
+; the device address: a data word the host may rewrite at any time
+.param ADDR 0x3ff
+        set t0, BIT
+        set t3, BIT * 18
+        set cfg, 15 | NRZI | RESYNC | PAIR
+        [a] li e, 0                 ; e[1:0]: the role while the host sends. 3: a device not spoken to
+        [b] li e, 1
+        [m] li e, 2                 ; e[4]: the device is sending
+host:   andi e, 3
+        set role, e
+        [a] pull r0
+hsend:  call ready
+        beat dm=a0 dp=a1 t0 @dm mid ; first bit of SYNC: the host takes its time
+        b sync
+answer: call turn                   ; after IN: queued data, or NAK
+        [a] li r0, 0x15a
+        [a] has
+        [a] b.nf dsend
+        [a] pull r0
+        b dsend
+accept: call turn                   ; after data: ACK
+        [a] li r0, 0x1d2
+dsend:  call ready
+        beat dm=a0 dp=a1 t0 @dm mid to
+        b.x gone
+sync:   set n, 11
+        beat dm=ad dp=a~d t0 mid loop.1     ; the rest of SYNC and four bits of PID
+        mov r3, d
+        beat dm=ad dp=a~d t0 mid
+        mov r1, r3
+        andi r1, 0x3000
+        cmpi r1, 0x1000
+        b.nz s1
+        li c, 0x1f                  ; a token has a CRC5
+        li p, 0x14
+s1:     [a] b talk
+
+; ---- everyone else
+        li r1, 8
+        beat dm=ad dp=a~d t0 mid
+        beat dm=ad dp=a~d t0 mid
+        beat dm=ad dp=a~d t0 mid
+        mov r0, d
+        set n, 7
+hb:     beat dm=ad dp=a~d t0 mid crc        ; a bit, or the end
+        b.run 6, hs1
+hb1:    djnz hb
+        beat dm=ad dp=a~d t0 mid crc
+        shr r0, r1
+        push r0
+        set n, 7
+        b.run 6, hs2
+hb2:    mov r0, d
+        b hb
+hs1:    b.f heard
+        beat dm=ad dp=a~d t0 mid stuff
+        b hb1
+hs2:    b.f heard
+        beat dm=ad dp=a~d t0 mid stuff
+        b hb2
+heard:  beat dm=a0 dp=a0 t0 mid
+        shr r0, r1
+        push r0
+        b tail
+
+; ---- the sender
+talk:   li r1, 16
+        cmpi r2, 2
+        b.nz tk1
+        li r1, 7
+tk1:    cmpi r2, 2
+        beat dm=ad dp=a~d t0 mid
+        beat dm=ad dp=a~d t0 mid
+        beat dm=ad dp=a~d t0 mid
+        set n, r1
+        mov d, r0
+        set f, r2                   ; a handshake ends here
+        b.nz t16
+tb:     beat dm=ad dp=a~d t0 mid crc
+        b.run 6, ts1
+tb1:    djnz tb
+        beat dm=ad dp=a~d t0 mid crc
+        set n, 7
+        andi r0, 0x100
+        b.nz tl
+        pull r0
+        b.run 6, ts2
+tb2:    mov d, r0
+        b tb
+tl:     set n, 16
+        b.run 6, ts3
+tb3:    not d, c
+t16:    beat dm=ad dp=a~d t0 mid crc
+        b.run 6, ts4
+tb4:    djnz t16
+        set f, 1
+        beat dm=ad dp=a~d t0 mid crc
+said:   beat dm=a0 dp=a0 t0 mid
+        b tail
+ts1:    beat dm=ad dp=a~d t0 mid stuff
+        b tb1
+ts2:    beat dm=ad dp=a~d t0 mid stuff
+        b tb2
+ts3:    beat dm=ad dp=a~d t0 mid stuff
+        b tb3
+ts4:    b.f said
+        beat dm=ad dp=a~d t0 mid stuff
+        b tb4
+
+; ---- after a packet: was it good, and whose turn is it?
+tail:   beat dm=a1 dp=a0 t0 mid
+        beat dm=z dp=z t0
+        li r1, 12
+        shr r3, r1                  ; PID
+        li r2, 0xffff
+        mov r1, r3
+        andi r1, 3
+        cmpi r1, 1
+        b.nz e1
+        li r2, 0x06                 ; what a good CRC5 leaves
+e1:     cmpi r1, 3
+        b.nz e2
+        li r2, 0xb001               ; CRC16
+e2:     cmp c, r2
+        [bm] li r0, 0x4000
+        b.z good
+        [bm] addi r0, 1
+        [bm] push r0
+        b host
+good:   [bm] push r0
+        cmpi r1, 1
+        b.nz notok
+        mov r1, e                   ; a token: is it for this device?
+        andi r1, 1
+        b.z other
+        li r1, 0
+        ld r1, r1, ADDR
+        xor r1, d
+        li e, 1
+        andi r1, 0x7f
+        b.z other
+        li e, 3
+other:  cmpi r3, 9                  ; IN
+        b.nz host
+        b answer
+notok:  cmpi r1, 3
+        b.nz host
+        mov r1, e                   ; data: the other side acknowledges
+        andi r1, 16
+        b.z accept
+        andi e, 3
+        set role, e
+        [a] li r0, 0x1d2
+        b hsend
+gone:   [bm] li r0, 0x4002
+        [bm] push r0
+        b host
+
+; the device's turn to send
+turn:   mov r1, e
+        xori r1, 1
+        addi e, 16
+        set role, r1
+        ret
+
+; the sender lines up SYNC and PID and fetches what follows
+ready:  set f, 0                    ; it still says that the last packet ended
+        li c, 0xffff
+        li p, 0xa001
+        [a] b r1st
+        ret
+r1st:   mov d, r0
+        andi d, 0xff
+        li r1, 7
+        shl d, r1
+        addi d, 0x40
+        mov r2, r0
+        li r1, 8
+        shr r2, r1
+        cmpi r2, 1
+        b.z r2nd
+        pull r0
+r2nd:   ret
+never:  halt
