@@ -102,7 +102,7 @@ module obv_core (
   end
 
   // ---------------------------------------------------------------- engines
-  assign go_ack = go_req && slot == go_e;
+  assign go_ack = go_req && slot == go_e && rst_n;
   genvar g;
   generate for (g = 0; g < 4; g = g + 1) begin : eng
     wire go = go_ack && go_e == g;
@@ -139,6 +139,9 @@ module obv_core (
       pad_v <= hi & ~lo; pad_oe <= hi | lo;
       fight <= (fight && !go_ack) || |(hi & lo);
     end
+`ifdef FORMAL_CORE
+`include "core.vh"
+`endif
 endmodule
 
 module obv_fifo (                    // 16 words
@@ -158,4 +161,7 @@ module obv_fifo (                    // 16 words
       if (do_pop) rp <= rp + 4'd1;
       n <= n + {4'd0, do_push} - {4'd0, do_pop};
     end
+`ifdef FORMAL_FIFO
+`include "fifo.vh"
+`endif
 endmodule

@@ -90,3 +90,14 @@ def test_dmx_fixture(brk, mark):
     con.packet([0, 0, 200]); con.packet([0, 7])
     run(bus, 2 * (brk + mark) * 60 + 5 * 2700 + 500, con)
     assert rx(b) == [0x100, 0, 0, 200, 0x100, 0, 7]
+
+
+def test_stop_releases_the_wires():
+    a, b = chips(fw('uart', BIT=60), (I.A, I.B))
+    bus = Bus(a, b)
+    tx(a, 0x00)
+    run(bus, 400)
+    assert a.pad_oe & 1 and not a.pad_v & 1            # in the middle of a zero
+    a.stop(0)
+    run(bus, 3)
+    assert not a.pad_oe

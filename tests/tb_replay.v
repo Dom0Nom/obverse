@@ -5,13 +5,13 @@ module tb;
   reg [15:0] wires = 16'hFFFF;
   wire [15:0] pad_v, pad_oe, rx_w;
   wire [9:0] ma; wire mwe, men; wire [31:0] md, mbm; reg [31:0] mq;
-  reg [31:0] go = 0; reg [18:0] pu = 0; reg [2:0] po = 0;
+  reg [31:0] go = 0; reg [18:0] pu = 0; reg [6:0] po = 0;
   reg h_busy = 0; reg [9:0] h_addr = 0;
   wire go_ack, h_ack, h_qv, fight; wire [31:0] h_q; wire [19:0] tx_n, rx_n; wire [3:0] on, m, x, late; wire [7:0] role;
   obv_core dut (.clk(clk), .rst_n(rst_n), .wires(wires), .pad_v(pad_v), .pad_oe(pad_oe),
     .ma(ma), .mwe(mwe), .men(men), .md(md), .mbm(mbm), .mq(mq),
     .go_req(go[30]), .go_e(go[29:28]), .go_role(go[27:26]), .go_pins(go[25:10]), .go_pc(go[9:0]), .go_ack(go_ack),
-    .stop(4'd0), .tx_v(pu[18]), .tx_e(pu[17:16]), .tx_w(pu[15:0]), .rx_pop(po[2]), .rx_e(po[1:0]), .rx_w(rx_w),
+    .stop(po[6:3]), .tx_v(pu[18]), .tx_e(pu[17:16]), .tx_w(pu[15:0]), .rx_pop(po[2]), .rx_e(po[1:0]), .rx_w(rx_w),
     .tx_n(tx_n), .rx_n(rx_n), .h_req(h_busy), .h_we(1'b0), .h_a(h_addr), .h_d(32'd0), .h_ack(h_ack), .h_qv(h_qv),
     .h_q(h_q), .on(on), .m(m), .x(x), .late(late), .role(role), .fight(fight));
   reg [31:0] mem [0:1023];
@@ -33,7 +33,7 @@ module tb;
       dut.eng[g].u.e, dut.eng[g].u.c, dut.eng[g].u.p};
   end endgenerate
   string dir; integer fd;integer  rc, cyc, bad, i;
-  reg [15:0] w_n, ev, eoe; reg [31:0] go_n; reg [18:0] pu_n; reg [2:0] po_n; reg [3:0] live; reg [W-1:0] want [0:3];
+  reg [15:0] w_n, ev, eoe; reg [31:0] go_n; reg [18:0] pu_n; reg [6:0] po_n; reg [3:0] live; reg [W-1:0] want [0:3];
   always #5 clk = ~clk;
   initial begin
     rc = $value$plusargs("dir=%s", dir);

@@ -202,7 +202,7 @@ module obv_engine (
   wire [4:0]  fn   = ir[26:22];
   wire [2:0]  rd   = ir[21:19], rs = ir[18:16];
   wire [15:0] imm  = ir[15:0];
-  wire        pred = role == 2'd3 ? 1'b0 : ir[5'd27 + {3'd0, role}];
+  wire        pred = role[1] ? ir[29] : role[0] ? ir[28] : ir[27];
   wire        exec = slot && on;
   function [15:0] rsel; input [2:0] i;
     case (i)
@@ -307,9 +307,9 @@ module obv_engine (
   always @(posedge clk) begin
     sprev <= sin;
     sin <= {pin_in[pins[15:12]], pin_in[pins[11:8]], pin_in[pins[7:4]], pin_in[pins[3:0]]};
-    if (!rst_n || go) begin
+    if (!rst_n || go) begin                  // a start in the same cycle wins over stop
       pc <= go ? go_pc : 10'd0; lr <= 0; on <= go;
-      role <= go ? go_role : 2'd2; pins <= go ? go_pins : 16'h3210;
+      role <= !go || go_role[1] ? 2'd2 : go_role; pins <= go ? go_pins : 16'h3210;
       r0 <= 0; r1 <= 0; r2 <= 0; r3 <= 0; d <= 0; e <= 0; c <= 0; p <= 0;
       t0 <= 0; t1 <= 0; t2 <= 0; t3 <= 0; cfg <= 0; n <= 0; f <= 0; m <= 0; x <= 0; z <= 0; late <= 0; mem2 <= 0;
       cur_v <= 0; nxt_v <= 0; nxt <= 0; cur_act <= 0; cur_t <= 0; cur_mid <= 0; cur_crc <= 0; cur_stf <= 0;
@@ -379,11 +379,18 @@ module obv_engine (
         default: ;
       endcase
       if (do_c && fn == HAS) f <= !tx_empty;
-      if ((do_c && fn == HALT) || stop) on <= 0;
+      if (do_c && fn == HALT) on <= 0;       // keeps its levels on the wires
+      if (stop) begin                        // lets go of everything
+        on <= 0; cur_v <= 0; nxt_v <= 0; rep <= 0; oe <= 0; flip <= 0; hold <= 0;
+        sampled <= 1; armed <= 0; waiting <= 0; early <= 0;
+      end
     end
   end
 
   assign sig_oe = (oe & ~(od & out)) | {3'd0, hold};
   assign sig_v  = out & ~od & {3'b111, ~hold};
   wire _unused = &{nxt[31:28], nxt[24:22], 1'b0};
+`ifdef FORMAL_ENGINE
+`include "engine.vh"
+`endif
 endmodule

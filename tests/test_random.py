@@ -58,6 +58,8 @@ def test_random_programs(seed):
             for t in range(4):
                 c.go(t, r.randrange(n), r.randrange(3), r.randrange(65536) & 0x7777 if r.random() < .7 else 0x3210)
                 c.feed[t].extend(r.randrange(65536) for _ in range(20))
+        if r.random() < .0004:
+            c.stop(r.randrange(4))
         if r.random() < .06:
             ext = {k: r.randrange(2) for k in range(16) if r.random() < .5}
         pc = c.eng[c.now & 3].pc

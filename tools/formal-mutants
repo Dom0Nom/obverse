@@ -1,0 +1,31 @@
+#!/bin/bash
+# Are the proofs worth anything? Break the design in one place at a time and
+# expect the matching proof to fail; also check that work is reachable at all.
+cd "$(dirname "$0")/.." || exit 1
+if [ -z "$CAPPED" ]; then CAPPED=1 LIMIT=${LIMIT:-600} exec tools/capped "$0" "$@"; fi
+export PATH=${OSS:-/mnt/fast/asic/oss-cad-suite/bin}:$PATH; D=runs/mutants; rm -rf $D; mkdir -p $D; bad=0
+try() { # name, task, file, old, new
+  mkdir -p $D/$1/src $D/$1/formal; cp src/obv_*.v $D/$1/src; cp formal/* $D/$1/formal; sed -i 's/^depth 3/depth 20/' $D/$1/formal/proofs.sby
+  python3 - "$D/$1/src/$3" "$4" "$5" <<'P' || { bad=1; return; }
+import sys
+f, a, b = sys.argv[1:]; s = open(f).read()
+if s.count(a) != 1: sys.exit(f'{a!r}: found {s.count(a)} times')
+open(f, 'w').write(s.replace(a, b))
+P
+  r=$(cd $D/$1 && timeout 60 sby -f -d out formal/proofs.sby $2 2>&1 | grep -oE "DONE \([A-Z]+" | cut -c7-)
+  echo "$1: $r"; [ "$r" = FAIL ] || bad=1
+}
+try host-takes-any-turn core obv_core.v '(!on[me] || stalled[me])' "1'b1"
+try host-beats-load core obv_core.v 'h_req && !req_q &&' 'h_req &&'
+try start-during-load core obv_core.v 'req[slot] && !go_ack;' 'req[slot];'
+try stalled-too-long core obv_core.v 'on[slot] && !done_n[slot] && !go_ack' 'on[slot] && !go_ack'
+try load-one-late core obv_core.v 'if (k2 == 2'"'"'d2) ldq <= q1[15:0];' 'if (k2 == 2'"'"'d2) ldq <= mq[15:0];'
+try sniffer-drives engine obv_engine.v 'oe_n[j] = mine(a, role_s);' "oe_n[j] = a[2:0] >= 3'd2 && role_s[0] == a[3];"
+try open-drain-high engine obv_engine.v "assign sig_oe = (oe & ~(od & out))" "assign sig_oe = oe"
+try stop-keeps-wires engine obv_engine.v 'rep <= 0; oe <= 0; flip <= 0; hold <= 0;' 'rep <= 0; flip <= 0; hold <= 0;'
+try queue-overflows fifo obv_core.v 'push && !n[4]' "push && n != 5'd17"
+try queue-order fifo obv_core.v 'if (do_pop) rp <= rp + 4'"'"'d1;' 'if (do_pop && !do_push) rp <= rp + 4'"'"'d1;'
+mkdir -p $D/cover/src $D/cover/formal; cp src/obv_*.v $D/cover/src; cp formal/* $D/cover/formal
+sed -i 's/^mode prove/mode cover/; s/^depth 3/depth 40/' $D/cover/formal/proofs.sby
+echo "reachable: $(cd $D/cover && sby -f -d out formal/proofs.sby core 2>&1 | grep -oE "DONE \([A-Z]+" | cut -c7-)"
+exit $bad

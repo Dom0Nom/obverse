@@ -1,0 +1,7 @@
+#!/bin/bash
+# The proofs in formal/, by induction, inside the resource limit.
+cd "$(dirname "$0")/.." || exit 1
+if [ -z "$CAPPED" ]; then CAPPED=1 LIMIT=${LIMIT:-600} exec tools/capped "$0" "$@"; fi
+export PATH=${OSS:-/mnt/fast/asic/oss-cad-suite/bin}:$PATH; mkdir -p runs/formal
+for t in "${@:-core engine fifo}"; do for u in $t; do echo $u; done; done | xargs -P 2 -I{} sh -c \
+  'sby -f -d runs/formal/{} formal/proofs.sby {} > runs/formal/{}.log 2>&1; echo "{}: $(grep -oE "DONE \([A-Z]+" runs/formal/{}.log | cut -c7-) $(grep -E "Assert failed|ERROR|Elapsed clock" runs/formal/{}.log | sed "s/.*\] //" | head -6)"'

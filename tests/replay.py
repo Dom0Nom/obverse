@@ -45,7 +45,7 @@ def check(chip, d):
             g = ev['go']
             go = 0 if g is None else 1 << 30 | g[0] << 28 | g[1] << 26 | g[2] << 10 | g[3]
             pu = 0 if ev['push'] is None else 1 << 18 | ev['push'][0] << 16 | ev['push'][1]
-            po = 0 if ev['pop'] is None else 4 | ev['pop']
+            po = (0 if ev['pop'] is None else 4 | ev['pop']) | ev['stop'] << 3
             f.write(f"{ev['wires']:x} {go:x} {pu:x} {po:x} {pv & poe:x} {poe:x} {sum(1 << i for i, s in enumerate(st) if s):x} " +
                     ' '.join(f'{pack(s):x}' if s else '0' for s in st) + '\n')
     r = subprocess.run([*build(not os.environ.get('ICARUS')), f'+dir={d}'], capture_output=True, text=True)

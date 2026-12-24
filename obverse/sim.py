@@ -39,6 +39,12 @@ class Engine:
         self.mem2 = False           # second slot of a memory instruction
         self.post, self.starting = [], None
 
+    def release(self):
+        """The host's stop: lets go of the wires and forgets the queued beats."""
+        self.on, self.cur, self.nxt = False, None, None
+        self.oe = self.flip = self.hold = self.rep = 0
+        self.sampled, self.armed, self.waiting, self.early = True, False, False, False
+
     # ------------------------------------------------------------ beat unit
     def mine(self, act):
         return act & 7 >= 2 and self.role == act >> 3
@@ -390,6 +396,7 @@ class Chip:
         self.pad_v = self.pad_oe = 0
         self.fight = 0
         self.lowest_store = 1024
+        self.stopping = 0
         self.feed, self.got = [deque() for _ in range(4)], [[] for _ in range(4)]
         self.log = None             # per-cycle record for the RTL replay
         self.level = [0] * 4, [0] * 4   # queue levels at the start of the cycle
@@ -403,6 +410,9 @@ class Chip:
         e = self.eng[tid]
         e.starting = pc, role, pins         # takes effect in the engine's next slot
         return e
+
+    def stop(self, tid):
+        self.stopping |= 1 << tid
 
     def pads(self):
         return self.pad_v, self.pad_oe
@@ -438,7 +448,7 @@ class Chip:
 
     def host(self, wires):
         """An ideal host: starts engines, moves one word each way per cycle."""
-        ev = dict(wires=wires, go=None, push=None, pop=None)
+        ev = dict(wires=wires, go=None, push=None, pop=None, stop=self.stopping)
         e = self.eng[self.now & 3]
         if e.starting:
             (pc, role, pins), e.starting = e.starting, None
@@ -446,6 +456,11 @@ class Chip:
             e.pc, e.role, e.pins, e.on = pc, role, pins, True
             ev['go'] = (e.tid, role, pins, pc)
             self.level[0][e.tid] = self.level[1][e.tid] = 0
+            self.stopping &= ~(1 << e.tid)          # a start in the same cycle wins
+        for t in range(4):
+            if self.stopping >> t & 1:
+                self.eng[t].release()
+        self.stopping = 0
         i = self.now & 3
         if self.feed[i] and ev['go'] is None and not e.starting and self.level[0][i] < self.depth:
             w = self.feed[i].popleft()

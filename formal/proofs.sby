@@ -1,0 +1,28 @@
+[tasks]
+core
+engine
+fifo
+
+[options]
+mode prove
+depth 3
+
+[engines]
+core: smtbmc bitwuzla
+engine: smtbmc yices
+fifo: smtbmc yices
+
+[script]
+core: read -formal -D FORMAL_CORE obv_core.v obv_engine.v
+engine: read -formal -D FORMAL_ENGINE obv_engine.v
+fifo: read -formal -D FORMAL_FIFO obv_core.v obv_engine.v
+core: prep -top obv_core
+engine: prep -top obv_engine
+fifo: prep -top obv_fifo
+
+[files]
+src/obv_core.v
+src/obv_engine.v
+formal/core.vh
+formal/engine.vh
+formal/fifo.vh
