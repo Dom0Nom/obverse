@@ -316,7 +316,7 @@ class Checker:
         v = {beat >> 4 * k & 7 for k in range(4)}
         data = bool(v & {I.VD, I.VND})
         d, e = data and not beat >> 27 & 1, I.VE in v
-        f, c = I.VF in v or data and cfg & I.PAIR, d and beat >> 25 & 1
+        f, c = I.VF in v or data and cfg & I.CLOCKED == I.PAIR, d and beat >> 25 & 1
         carries, any_ = data or e or I.VF in v, any(x >= 2 for x in v)
         if word >> 30 == 1:
             n = COND[word >> 23 & 15]
@@ -468,7 +468,7 @@ class Checker:
         return worlds
 
     def wire_once(self, w, word):
-        if w.roles[0].cfg & I.PAIR and any(word >> 4 * k & 7 in (I.VD, I.VND) for k in range(4)):
+        if w.roles[0].cfg & I.CLOCKED == I.PAIR and any(word >> 4 * k & 7 in (I.VD, I.VND) for k in range(4)):
             return self.wire_pair(w, word)
         return self.wire_beat(w, word)
 
@@ -501,6 +501,8 @@ class Checker:
             v = a & 7
             if v < I.VD:
                 continue
+            if v == I.VE and w.roles[0].cfg & I.CLOCKED == I.CLOCKED:
+                raise Unsupported('a self-running clock has no counterpart to agree with')
             what = {I.VD: 'd', I.VND: 'd', I.VF: 'f', I.VE: 'e'}[v]
             own = [r for r in w.roles if r.role == a >> 3]
             if not own:                     # some other node on the bus

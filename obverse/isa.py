@@ -19,9 +19,11 @@ COND = {n: i for i, n in enumerate(['al', 'f', 'nf', 'm', 'nm', 'x', 'z', 'nz', 
 # cfg: [3:0] width-1, [4] msb first, [5] nrzi, [6] stretch, [7] arbitrate,
 #      [8] resync, [9] run counts equal bits (else ones), [13:10] open drain,
 #      [14] pair: d and ~d on two signals, both low means the end,
-#      [15] halves: d, ~d and e are sent inverted in the first half (Manchester)
+#      [15] halves: d, ~d and e are sent inverted in the first half (Manchester),
+#      [15:14] both: only e is, and it is not sampled: a clock for the data beside it
 MSB, NRZI, STRETCH, ARB, RESYNC, RUNANY = 1 << 4, 1 << 5, 1 << 6, 1 << 7, 1 << 8, 1 << 9
 PAIR, HALVES = 1 << 14, 1 << 15
+CLOCKED = PAIR | HALVES                 # e is a clock: every beat drives ~e, then e; e is not sampled
 
 
 def beat(acts, t, pace=None, mid=0, back=None, crc=0, to=0, stuff=0, rep=0):

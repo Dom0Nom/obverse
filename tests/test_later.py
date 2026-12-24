@@ -101,3 +101,39 @@ def test_stop_releases_the_wires():
     a.stop(0)
     run(bus, 3)
     assert not a.pad_oe
+
+
+@pytest.mark.parametrize('bit,delay', [(4, 0), (4, 2), (5, 0), (5, 3)])
+def test_fast_spi_reads_a_flash(bit, delay):
+    from obverse.wire.spi import SpiFlashLike
+
+    class Late(SpiFlashLike):               # clock to output of the device, in cycles
+        pipe = [None] * delay
+
+        def step(self, i, w):
+            self.pipe = self.pipe + [super().step(i, w)[2]]
+            v, self.pipe = self.pipe[0], self.pipe[1:]
+            return {2: v}
+    a, = chips(fw('spifast', BIT=bit), (I.A,))
+    mem = bytearray((k * 73 + 5) & 255 for k in range(256))
+    f, bus = Late(0, 1, 2, 3, mem=mem, jedec_id=(0xef, 0x40, 0x18)), Bus(a)
+    run(bus, 100, f)
+    tx(a, 2, 4, 0x0300, 0x0010, 1, 1, 0x9fef)
+    run(bus, 4000, f)
+    print([hex(x) for x in rx(a)], f.transactions, f.violations)
+    assert rx(a)[:4] == [mem[k] << 8 | mem[k + 1] for k in range(16, 24, 2)] and not f.violations
+    sck = [w & 1 for w in bus.trace]
+    up = [i for i in range(1, len(sck)) if sck[i] > sck[i - 1]]
+    assert min(y - x for x, y in zip(up, up[1:])) == bit
+    assert min(sum(sck[i:i + bit]) for i in up) == bit - bit // 2
+
+
+def test_fast_spi_writes_a_display():
+    from obverse.wire.spi import SpiSlave
+    a, = chips(fw('spifast', BIT=2), (I.A,))
+    s, bus = SpiSlave(0, 1, 2, 3), Bus(a)
+    words = [0x1234, 0x8001, 0xffff, 0x0000, 0xa5c3]
+    run(bus, 100, s)
+    tx(a, 5, 0, *words)
+    run(bus, 1200, s)
+    assert s.transactions[-1][0] == b''.join(w.to_bytes(2, 'big') for w in words) and not s.violations

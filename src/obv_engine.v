@@ -67,7 +67,7 @@ module obv_engine (
 
   wire        c_msb = cfg[4], c_nrzi = cfg[5], c_stretch = cfg[6], c_arb = cfg[7], c_resync = cfg[8], c_any = cfg[9];
   wire [3:0]  od = cfg[13:10];
-  wire        c_pair = cfg[14], c_halves = cfg[15];
+  wire        c_pair = cfg[14] && !cfg[15], c_halves = cfg[15] && !cfg[14], c_clk = cfg[15] && cfg[14];
 
   // ================================================================ beat unit
   function mine; input [3:0] a; input [1:0] ro; mine = (a[2:0] >= 3'd2) && (ro == {1'b0, a[3]}); endfunction
@@ -148,7 +148,8 @@ module obv_engine (
   // ---- drive: the head of d and e after this cycle's sample, without waiting for the shift
   wire [3:0] hd = c_msb ? top : 4'd0;
   wire       d_head = s_dv ? (c_msb ? (top == 0 ? s_db : d[top - 4'd1]) : (top == 0 ? s_db : d[1])) : d[hd];
-  wire       e_head = (do_sample && s_e) ? (c_msb ? (top == 0 ? s_eb : e[top - 4'd1]) : (top == 0 ? s_eb : e[1])) : e[hd];
+  wire       e_new  = do_sample && s_e && !c_clk;
+  wire       e_head = e_new ? (c_msb ? (top == 0 ? s_eb : e[top - 4'd1]) : (top == 0 ? s_eb : e[1])) : e[hd];
   wire       f_s    = (do_sample && s_d && c_pair) ? s_end : (do_sample && s_f) ? s_fb : f;
   wire       last_s = (do_sample && s_any && !s_end) ? s_bit : last;
   wire       d_bit  = nxt[27] ? c_any && !last_s : d_head;      // a stuffed bit breaks the run
@@ -163,14 +164,14 @@ module obv_engine (
       a = nxt[4*j +: 4];
       if (a != 4'd0) begin
         oe_n[j] = mine(a, role_s);
-        flip_n[j] = mine(a, role_s) && c_halves && a[2] && a[2:0] != VF;
+        flip_n[j] = mine(a, role_s) && ((c_halves && a[2] && a[2:0] != VF) || (c_clk && a[2:0] == VE));
         if (mine(a, role_s)) case (a[2:0])
           V0: out_n[j] = 1'b0;
           V1: out_n[j] = 1'b1;
           VD: out_n[j] = (d_wire && !d_low) ^ c_halves;
           VND: out_n[j] = (!d_wire && !d_low) ^ c_halves;
           VF: out_n[j] = f_s;
-          default: out_n[j] = e_head ^ c_halves;
+          default: out_n[j] = e_head ^ (c_halves || c_clk);
         endcase
       end
     end
@@ -326,7 +327,7 @@ module obv_engine (
         sampled <= 1;
         lvl <= lvl_s;
         if (s_dv) begin d <= d_s; if (cur_crc) c <= c_s; end
-        if (s_e) e <= shin(e, s_eb, c_msb, top, wmask);
+        if (e_new) e <= shin(e, s_eb, c_msb, top, wmask);
         f <= f_s;
         if (s_end) run <= 4'd15;
         else if (s_any) begin run <= run_s; last <= s_bit; end

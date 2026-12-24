@@ -32,7 +32,7 @@ class Program:
 
 
 def assemble(text, **params):
-    env = {k: getattr(I, k) for k in ('MSB', 'NRZI', 'STRETCH', 'ARB', 'RESYNC', 'RUNANY', 'PAIR', 'HALVES')}
+    env = {k: getattr(I, k) for k in ('MSB', 'NRZI', 'STRETCH', 'ARB', 'RESYNC', 'RUNANY', 'PAIR', 'HALVES', 'CLOCKED')}
     env['CLK'] = CLOCK_HZ
     sig, labels, items, agree = {}, {}, [], None
     for ln, raw in enumerate(text.splitlines(), 1):

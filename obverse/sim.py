@@ -52,7 +52,7 @@ class Engine:
     def value(self, act, stuff=0):
         v, top = act & 7, self.cfg & 15 if self.cfg & I.MSB else 0
         if v in (I.VD, I.VND):
-            if self.cfg & I.PAIR and self.f:
+            if self.cfg & I.CLOCKED == I.PAIR and self.f:
                 return 0                    # the end: both wires low
             b = self.stuffing() if stuff else self.r[I.D] >> top & 1
             if self.cfg & I.NRZI:
@@ -82,7 +82,7 @@ class Engine:
             if self.mine(act):
                 self.out = self.out & ~(1 << k) | self.value(act, w >> 27 & 1) << k
                 self.oe |= 1 << k
-                if act & 7 in (I.VD, I.VND, I.VE) and self.cfg & I.HALVES:
+                if act & 7 in (I.VD, I.VND, I.VE) and self.cfg & I.HALVES and (act & 7 == I.VE or not self.cfg & I.PAIR):
                     self.out ^= 1 << k
                     self.flip |= 1 << k
             else:
@@ -95,7 +95,7 @@ class Engine:
         got_d = got_e = got_f = counted = lost = False      # the lowest signal wins
         pair = {(s >> k ^ w >> 4 * k) & 1 for k in range(4) if w >> 4 * k & 7 in (I.VD, I.VND)}
         level0 = None
-        end, last = cfg & I.PAIR and len(pair) == 2, self.last
+        end, last = cfg & I.CLOCKED == I.PAIR and len(pair) == 2, self.last
         for k in range(4):
             act = w >> 4 * k & 15
             v, b = act & 7, s >> k & 1
@@ -112,7 +112,7 @@ class Engine:
                 self.f = self.f if got_f else b
                 got_f = True
             elif v == I.VE:
-                if not got_e:
+                if not got_e and cfg & I.CLOCKED != I.CLOCKED:
                     self.shift(I.E, b)
                 got_e = True
             elif not got_d and not end:
@@ -142,7 +142,7 @@ class Engine:
             self.lvl = level0
         if end:
             self.lvl, self.run, self.last = 1, 15, last
-        if pair and cfg & I.PAIR:
+        if pair and cfg & I.CLOCKED == I.PAIR:
             self.f = int(end)
         if lost and cfg & I.ARB:
             self.role, self.oe, self.m = I.B, 0, 1      # beaten: carry on as a listener
@@ -244,7 +244,7 @@ class Engine:
         for w in ([self.nxt] if self.nxt is not None else []) + ([self.cur] if self.cur is not None and not self.sampled else []):
             v = {w >> 4 * k & 7 for k in range(4)}
             d = I.VD in v or I.VND in v
-            if {'d': d and not w >> 27 & 1, 'e': I.VE in v, 'f': I.VF in v or d and self.cfg & I.PAIR, 'c': d and w >> 25 & 1 and not w >> 27 & 1}[what]:
+            if {'d': d and not w >> 27 & 1, 'e': I.VE in v, 'f': I.VF in v or d and self.cfg & I.CLOCKED == I.PAIR, 'c': d and w >> 25 & 1 and not w >> 27 & 1}[what]:
                 return True
         return False
 

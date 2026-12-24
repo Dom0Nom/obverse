@@ -1,0 +1,36 @@
+; Fast SPI controller, mode 0, 16-bit words, one direction at a time: what a
+; flash chip or a display needs. The beat unit makes the clock and moves 16 bits
+; without an instruction: 15 MHz (BIT=4) or 12 (BIT=5), and down to BIT=2, 30 MHz,
+; when nothing is received. The device may answer up to two cycles late. Controller only: there is no time to follow somebody else's clock.
+; Words: how many to send, how many to receive, then the ones to send (at least
+; one). Received words are pushed. Between words the clock rests high for a while.
+.agree none
+.signals sck mosi miso cs
+.param BIT 4
+        set t0, BIT
+        set t1, 16                  ; long enough to see the last bit arrive
+        set cfg, 15 | MSB | CLOCKED
+        li e, 0xffff                ; the clock: low, then high in every beat
+idle:   beat sck=a0 mosi=a0 miso=z cs=a1 t1
+        pull r0
+        pull r1
+        pull d
+        set n, 16
+        beat cs=a0 t1
+send:   beat sck=ae mosi=ad t0 rep
+        beat t0                     ; ends the last bit; the clock stays high
+        addi r0, 0xffff
+        b.z sent
+        pull d
+        b send
+sent:   cmpi r1, 0
+        b.z idle
+; What is sampled at the end of a beat is the bit of the beat before (five
+; cycles pass between a decision and seeing its effect). So the first sample of
+; a word is stale and falls out at the top, and one more follows without a clock.
+get:    beat sck=ae miso=bd t0 rep
+        beat miso=bd t1 mid
+        push d
+        addi r1, 0xffff
+        b.nz get
+        b idle
