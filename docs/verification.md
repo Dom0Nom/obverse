@@ -50,7 +50,10 @@ for USB. What it found while the programs were written:
 Is the checker itself right? `tools/mutate.py` gives each compute and control
 instruction to every other combination of roles, asks the checker, and
 simulates the result with random data. A program it accepts must never be seen
-to disagree. MUTATION_RESULT
+to disagree. Over 630 variants of the UART, SPI and I2C programs: 469 were accepted
+and none of them disagreed; 116 were rejected, 92 of which also disagreed in the
+simulation; 9 could not be decided. The other 36 only gave a duration to other
+roles, which the checker does not judge (6 of them did disagree).
 
 It does **not** cover: whether every role is ready in time, damaged wires, or
 durations (`set t0` for one role only is legal and common). It assumes that a

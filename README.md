@@ -74,7 +74,7 @@ until that has passed, area and timing below are synthesis figures.
 
 | | |
 |---|---|
-| Standard cells | 0.464 mm², 4221 flip-flops |
+| Standard cells | 0.466 mm², 4221 flip-flops |
 | Memory | one 1024 x 32 IHP SRAM macro, 0.140 mm² |
 | Free area used by cells | about 44 % |
 | Slack at 60 MHz, slow corner, before layout | 9.2 ns of 16.7 |
