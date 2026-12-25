@@ -14,7 +14,8 @@ pass anyway?" So nothing is compared only with itself.
 | The proofs | ten deliberately broken designs, which must fail | `tools/formal-mutants` |
 | The checker | programs with one instruction given to the wrong roles, then simulated | `tools/mutate.py` |
 | Whole chip | its own pins, through the SPI host port | `make -C test` |
-| Synthesised netlist | the same pin-level tests with the foundry's cell models | `make -C test GATES=yes` |
+| Routed netlist | the same pin-level tests with the foundry's cell models | `make -C test GATES=yes` |
+| Layout | the foundry's design rules, the netlist (LVS), timing in three corners | `gds` workflow |
 
 ## Lockstep
 
@@ -96,10 +97,49 @@ which were removed instead of assumed away.
   before. Model and RTL agreed, being built from the same idea. The USB model
   found it.
 
+## The layout
+
+| Check | Result |
+|---|---|
+| Tiny Tapeout precheck, including the KLayout design rule deck | 10 of 10 pass |
+| Routing, antennas, LVS | no errors |
+| Setup and hold, slow, typical and fast corner, extracted wires | no violations |
+| Supply | every shape connected, 0.03 % estimated drop |
+| Pin-level tests on the routed netlist | pass |
+| Slew at the memory's inputs | inside the 0.6 ns it is characterised for |
+| Slew and load elsewhere | **130 pins above the 2.5 ns limit and 69 outputs above their rated load** at 1.08 V and 125 °C |
+
+The last line is a real blemish, not a formality. These are long nets that turned
+out heavier than estimated before routing. The slowest edge takes 5 ns. The timing
+figures include them, but beyond the limit the library extrapolates. At typical conditions 12 pins
+are above the limit, in the fast corner none. Another repair pass after routing was
+tried: it left more of them and broke a hold time, so it is not used.
+
+The build log also contains "Check connectivity failed" for both supplies. That
+check runs before the step that connects the memory's supply. The check on the
+finished layout passes.
+
+### What the first builds got wrong
+
+* **Shorts that were not there.** The outline IHP ships for the memory (LEF)
+  marks 32 gaps between its two supplies as metal, and the power check reported a
+  short in each. `tools/memory_outline.py` looks into the real layout (GDS), proves
+  that the gaps are empty and writes an outline without them. It stops if it finds
+  metal.
+* **Shorts that were.** The same outline leaves strips open across the memory. The
+  router ran signals through them and into the supply. In one build all twelve
+  remaining errors were the clock. That layer is now closed to signals over the
+  memory.
+* **Weak drivers at the memory.** The tool fixes hold times by inserting delay
+  cells, and did so last, directly at the memory's inputs. Their edges were slower
+  than the memory is characterised for. The delays are now part of the design and
+  end in strong buffers (`obv_hold` in `src/project.v`).
+
 ## Not verified
 
-* No layout exists yet, so there is no post-layout timing, gate-level simulation of
-  the routed netlist, DRC, LVS or precheck result.
+* Silicon. The chip has not been made.
+* The routed netlist was simulated without wire delays. Timing rests on static
+  analysis.
 * Real pads, pull-ups and cables. The models use ideal wires, some with delays and
   clock errors.
 * The program models cover what the tests ask of them, not whole standards. See

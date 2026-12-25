@@ -67,17 +67,22 @@ the host, and what each leaves out.
 
 ## Status
 
-Done: RTL, programs, assembler, simulator, checker, tests, proofs, and tests of
-the synthesised gate netlist. **Not done yet: the layout.** No GDS has been built
-and the Tiny Tapeout precheck has not run. The build files are in place, but
-until that has passed, area and timing below are synthesis figures.
+Done, from the RTL to a layout that passes every check: the GDS build, all ten
+checks of the Tiny Tapeout precheck, and the pin-level tests on the routed gate
+netlist. The three badges above are those runs. What has not been tried is
+silicon.
+
+![The layout: the memory at the lower left, the four engines and their queues around it](docs/layout.jpg)
 
 | | |
 |---|---|
-| Standard cells | 0.466 mm², 4221 flip-flops |
+| Die | 8x4 tiles, 1724 x 711 µm |
+| Standard cells | 0.675 mm² with all buffers, 63 % of the free area; 4221 flip-flops |
 | Memory | one 1024 x 32 IHP SRAM macro, 0.140 mm² |
-| Free area used by cells | about 44 % |
-| Slack at 60 MHz, slow corner, before layout | 9.2 ns of 16.7 |
+| Wiring | 2.7 m, no design rule, antenna or LVS errors |
+| Setup slack at 60 MHz (16.6 ns) | 2.9 ns at 1.08 V and 125 °C, 8.0 ns typical |
+| Hold slack, worst corner | 0.04 ns, after a 5 % timing derate |
+| Power, estimated | 24 mW typical |
 
 ## Try it
 

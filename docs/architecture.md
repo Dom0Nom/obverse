@@ -84,6 +84,15 @@ Pins 0-7 are bidirectional, 8-11 are outputs that are read back inside the chip,
 open-drain bus, and driving both levels at once sets the sticky `fight` flag.
 Read-back is what lets engines on one chip talk to each other.
 
+### Around the memory
+
+The SRAM sits in the lower left corner with its pins facing the logic. Three
+things keep it honest: its supplies are connected by a step of our own after the
+power grid, no signal may cross it, and every input passes two delay cells and a
+strong buffer, because it wants its inputs held up to 1 ns after the clock and its
+input edges faster than 0.6 ns. [verification.md](verification.md) tells how each
+was learned.
+
 ## Decisions and what they cost
 
 | Decision | Reason | Cost |
