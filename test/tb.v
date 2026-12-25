@@ -15,7 +15,18 @@ module tb ();
 `ifdef DUMP
   initial begin $dumpfile("tb.fst"); $dumpvars(0, tb); end
 `endif
+  // With real delays in the chip, its inputs must not move right at its clock edge.
+`ifdef DELAYS
+  localparam LATE = 6;
+`else
+  localparam LATE = 0;
+`endif
+  wire [7:0] ui, uio;
+  wire rst;
+  assign #(LATE) ui = ui_in;
+  assign #(LATE) uio = uio_in;
+  assign #(LATE) rst = rst_n;
   tt_um_dom0nom_obverse user_project (
-      .ui_in(ui_in), .uo_out(uo_out), .uio_in(uio_in), .uio_out(uio_out), .uio_oe(uio_oe),
-      .ena(ena), .clk(clk), .rst_n(rst_n));
+      .ui_in(ui), .uo_out(uo_out), .uio_in(uio), .uio_out(uio_out), .uio_oe(uio_oe),
+      .ena(ena), .clk(clk), .rst_n(rst));
 endmodule

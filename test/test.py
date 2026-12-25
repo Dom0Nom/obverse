@@ -1,5 +1,6 @@
 """Pin-level tests: everything goes through the host port and the pads, so the
 same file runs on the RTL and on the routed netlist."""
+import os
 import pathlib
 import cocotb
 from cocotb.clock import Clock
@@ -17,7 +18,7 @@ def fw(name, **kw):
 
 
 async def boot(dut):
-    cocotb.start_soon(Clock(dut.clk, 16666, unit='ps').start())
+    cocotb.start_soon(Clock(dut.clk, int(os.environ.get('PERIOD_PS', 16666)), unit='ps').start())
     dut.ena.value, dut.ui_in.value, dut.ext_v.value, dut.ext_oe.value, dut.rst_n.value = 1, 0x80, 0, 0, 0
     await ClockCycles(dut.clk, 10)
     dut.rst_n.value = 1

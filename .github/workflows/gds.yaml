@@ -37,6 +37,49 @@ jobs:
       - name: GL test
         uses: TinyTapeout/tt-gds-action/gl_test@ttihp27a
 
+  # The pin tests again, with the delay of every cell and wire of the layout and
+  # with setup and hold checked at every flip-flop and at the memory.
+  timing_test:
+    needs: gds
+    runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        corner: [slow_1p08V_125C, fast_1p32V_m40C]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: tt_submission
+      - uses: actions/download-artifact@v8
+        with:
+          name: GDS_logs
+          path: logs
+      - name: Put the delays into the netlist
+        run: |
+          c=${{ matrix.corner }}
+          python3 tools/delays.py tt_submission/*.v "$(ls logs/runs/wokwi/final/sdf/nom_$c/*.sdf)" ${c%%_*} > timed.v
+          rm -r logs
+          jq -r '"PDK=\(.PDK)", "PDK_VERSION=\(.PDK_VERSION)", "PDK_ROOT=/home/runner/pdk"' tt_submission/pdk.json >> $GITHUB_ENV
+      - uses: TinyTapeout/ciel-action@v1
+        with:
+          pdk_name: ${{ env.PDK }}
+          pdk_version: ${{ env.PDK_VERSION }}
+          pdk_root: ${{ env.PDK_ROOT }}
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - name: Install Icarus Verilog and cocotb
+        run: |
+          wget -q https://github.com/TinyTapeout/iverilog/releases/download/v13.0/iverilog_13.0-1_amd64.deb
+          sudo apt-get update -y && sudo apt-get install -y ./iverilog_13.0-1_amd64.deb
+          pip install -r test/requirements.txt
+      - name: Run the pin tests with delays
+        run: |
+          cd test
+          make GATES=yes DELAYS=$PWD/../timed
+          python -m cocotb_tools.check_results results.xml
+
   viewer:
     needs: gds
     runs-on: ubuntu-26.04

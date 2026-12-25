@@ -9,11 +9,16 @@ ifneq ($(GATES),yes)
 SIM_BUILD = sim_build/rtl
 VERILOG_SOURCES += $(addprefix $(SRC_DIR)/,$(PROJECT_SOURCES))
 else
-SIM_BUILD = sim_build/gl
+# DELAYS=x: x.v is the netlist with the delays of a corner in it (tools/delays.py)
+NETLIST ?= $(if $(DELAYS),$(DELAYS).v,$(PWD)/gate_level_netlist.v)
+SIM_BUILD = sim_build/gl$(notdir $(DELAYS))
+ifdef DELAYS
+COMPILE_ARGS += -DDELAYS
+endif
 COMPILE_ARGS += -DGL_TEST
 VERILOG_SOURCES += $(PDK_ROOT)/ihp-sg13cmos5l/libs.ref/sg13cmos5l_io/verilog/sg13cmos5l_io.v
 VERILOG_SOURCES += $(PDK_ROOT)/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/verilog/sg13cmos5l_stdcell.v
-VERILOG_SOURCES += $(wildcard $(PDK_ROOT)/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/verilog/sg13cmos5l_udp.v) $(PWD)/gate_level_netlist.v
+VERILOG_SOURCES += $(wildcard $(PDK_ROOT)/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/verilog/sg13cmos5l_udp.v) $(NETLIST)
 endif
 COMPILE_ARGS += -I$(SRC_DIR)
 VERILOG_SOURCES += $(PWD)/tb.v

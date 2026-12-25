@@ -43,3 +43,19 @@ class ExtendPowerStripes(OdbpyStep):
         if self.config["EXTEND_STRIPES_SRAM_ARRAY_EVERY_OTHER"]:
             cmd += ["--sram-array-every-other"]
         return cmd
+
+
+@Step.factory.register()
+class PlaceMemoryDrivers(OdbpyStep):
+    id = "Project.PlaceMemoryDrivers"
+    name = "Fix the Drivers of the Memory Inputs Above Their Pins"
+
+    config_vars = [
+        Variable("MEMORY_DRIVER_PINS", str, "Regular expression for the memory pins whose drivers are placed (odb_drivers.py).", default=r"A_(DIN|ADDR)\[\d+\]|A_[WR]EN"),
+    ]
+
+    def get_script_path(self):
+        return os.path.join(HERE, "odb_drivers.py")
+
+    def get_command(self):
+        return super().get_command() + ["--pins", self.config["MEMORY_DRIVER_PINS"]]

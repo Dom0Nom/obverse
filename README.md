@@ -77,11 +77,11 @@ silicon.
 | | |
 |---|---|
 | Die | 8x4 tiles, 1724 x 711 µm |
-| Standard cells | 0.675 mm² with all buffers, 63 % of the free area; 4221 flip-flops |
+| Standard cells | 0.678 mm² with all buffers, 63 % of the free area; 4221 flip-flops |
 | Memory | one 1024 x 32 IHP SRAM macro, 0.140 mm² |
-| Wiring | 2.7 m, no design rule, antenna or LVS errors |
-| Setup slack at 60 MHz (16.6 ns) | 2.9 ns at 1.08 V and 125 °C, 8.0 ns typical |
-| Hold slack, worst corner | 0.04 ns, after a 5 % timing derate |
+| Wiring | 2.1 m, no design rule, antenna or LVS errors, no slow edges or overloaded outputs |
+| Setup slack at 60 MHz (16.6 ns) | 7.0 ns at 1.08 V and 125 °C, 10.4 ns typical |
+| Hold slack, worst corner | 0.08 ns beyond the 0.25 ns clock uncertainty and 5 % derate already taken off |
 | Power, estimated | 24 mW typical |
 
 ## Try it

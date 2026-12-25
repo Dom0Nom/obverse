@@ -15,6 +15,7 @@ pass anyway?" So nothing is compared only with itself.
 | The checker | programs with one instruction given to the wrong roles, then simulated | `tools/mutate.py` |
 | Whole chip | its own pins, through the SPI host port | `make -C test` |
 | Routed netlist | the same pin-level tests with the foundry's cell models | `make -C test GATES=yes` |
+| Routed netlist with all delays | the same tests; setup and hold checked at every flip-flop and at the memory | `tools/delays.py`, `make DELAYS=` |
 | Layout | the foundry's design rules, the netlist (LVS), timing in three corners | `gds` workflow |
 
 ## Lockstep
@@ -106,18 +107,30 @@ which were removed instead of assumed away.
 | Setup and hold, slow, typical and fast corner, extracted wires | no violations |
 | Supply | every shape connected, 0.03 % estimated drop |
 | Pin-level tests on the routed netlist | pass |
-| Slew at the memory's inputs | inside the 0.6 ns it is characterised for |
-| Slew and load elsewhere | **130 pins above the 2.5 ns limit and 69 outputs above their rated load** at 1.08 V and 125 °C |
+| Slew at the memory's inputs | inside the range it is characterised for, in all three corners |
+| Slew and load elsewhere | no pin above the 2.5 ns limit, no output above its rated load, in all three corners |
+| Fanout | 3 outputs drive 9 inputs where 8 are advised |
 
-The last line is a real blemish, not a formality. These are long nets that turned
-out heavier than estimated before routing. The slowest edge takes 5 ns. The timing
-figures include them, but beyond the limit the library extrapolates. At typical conditions 12 pins
-are above the limit, in the fast corner none. Another repair pass after routing was
-tried: it left more of them and broke a hold time, so it is not used.
+The last line is a guideline: slew and load, which it stands for, are inside their
+limits at those three outputs too.
 
 The build log also contains "Check connectivity failed" for both supplies. That
 check runs before the step that connects the memory's supply. The check on the
 finished layout passes.
+
+### Simulated with its delays
+
+Static timing analysis trusts its constraints. As a second opinion the pin-level
+tests also run on the routed netlist with the extracted delay of each of its
+44,000 cell outputs and 92,000 wires, in the slow and in the fast corner. `tools/delays.py`
+writes them into the netlist, always taking the slowest (or quickest) arc through
+a cell. Flip-flops and memory inputs stop the simulation if data moves inside
+their setup or hold window.
+
+It can fail: a clock of 100 instead of 60 MHz and a clock tree with every second
+branch 0.6 ns late are both caught. A single late branch was not: only paths that
+the tests use are seen, which is why this adds to the static analysis and does not
+replace it.
 
 ### What the first builds got wrong
 
@@ -134,12 +147,21 @@ finished layout passes.
   cells, and did so last, directly at the memory's inputs. Their edges were slower
   than the memory is characterised for. The delays are now part of the design and
   end in strong buffers (`obv_hold` in `src/project.v`).
+* **Detours.** The first layout that passed every check still had 130 pins with
+  edges slower than the 2.5 ns limit, the worst 5 ns, and 69 overloaded outputs.
+  The router had led long nets two to three times as far as planned, too much for
+  one small driver. Long nets are now split every 400 µm before routing, and the
+  router may plan with more of each layer. That removed all of them, a fifth of the
+  wiring, and added 4 ns of setup slack. Repairing after routing had been tried
+  first: it left more slow edges and broke a hold time.
+* **Strong buffers in the wrong place.** With other settings the placer put a
+  memory driver 300 µm from its pin, and the edge was too slow again.
+  `odb_drivers.py` now fixes all 44 of them in the rows above the memory, at most
+  20 µm from their pins.
 
 ## Not verified
 
 * Silicon. The chip has not been made.
-* The routed netlist was simulated without wire delays. Timing rests on static
-  analysis.
 * Real pads, pull-ups and cables. The models use ideal wires, some with delays and
   clock errors.
 * The program models cover what the tests ask of them, not whole standards. See

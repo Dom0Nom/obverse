@@ -27,6 +27,12 @@
   "//": "optimistic for wires this long, and the SRAM is only characterised for input edges below 0.6 ns.",
   "DESIGN_REPAIR_MAX_SLEW_PCT": 50,
   "DESIGN_REPAIR_MAX_CAP_PCT": 50,
+  "//": "The router detours: long nets came out 2 to 3 times as long as planned, too much for one small driver.",
+  "//": "So split them early, and keep to the 8 loads the cell library allows (the default is 10).",
+  "DESIGN_REPAIR_MAX_WIRE_LENGTH": 400,
+  "MAX_FANOUT_CONSTRAINT": 8,
+  "//": "Let the global router plan with more of each layer (default: 30 % held back), for fewer detours.",
+  "GRT_ADJUSTMENT": 0.2,
 
   "//": "RUN_LINTER, LINTER_INCLUDE_PDK_MODELS - Disabling the linter is not recommended!",
   "RUN_LINTER": 1,
@@ -39,9 +45,13 @@
   "//": "======== IHP SRAM macro (RM_IHPSG13_1P_1024x32_c2_bm_bist) ========",
 
   "//": "Insert the Project.ExtendPowerStripes step (librelane_plugin_sram_pdn.py) after the PDN generator.",
+  "//": "Before placement, Project.PlaceMemoryDrivers fixes the drivers of the memory's inputs above their pins.",
   "meta": {
     "flow": "Classic",
-    "substituting_steps": { "+OpenROAD.GeneratePDN": "Project.ExtendPowerStripes" }
+    "substituting_steps": {
+      "+OpenROAD.GeneratePDN": "Project.ExtendPowerStripes",
+      "-OpenROAD.GlobalPlacement": "Project.PlaceMemoryDrivers"
+    }
   },
 
   "//": "Macro views straight from the PDK (sg13cmos5l_sram is a link to sg13g2_sram).",
